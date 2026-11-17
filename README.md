@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./assets/curatorbond-logo.svg" alt="CuratorBond" width="760">
+  <img src="./assets/bondflux-logo.svg" alt="BondFlux" width="760">
 </p>
 
-# CuratorBond: Build Roadmap (Nov 17 to Dec 3, 2026)
+# BondFlux: Build Roadmap (Nov 17 to Dec 3, 2026)
 
 Prepared for Saloni, UHI11 Hookathon. Theme: Curated Liquidity.
 
@@ -54,7 +54,7 @@ Prepared for Saloni, UHI11 Hookathon. Theme: Curated Liquidity.
 
 1. Submit the idea form (due Nov 16, 11:59 PM PST, which is Nov 17 about 1:29 PM IST). Save the **Project ID** from the email in two places.
 2. Install Foundry: follow the Foundry book, then run `foundryup`. The v4 template says to use **stable** Foundry, not nightly.
-3. Create your repo from the template: open the v4-template link, click "Use this template", name it `curatorbond`, make it **public** from day one.
+3. Create your repo from the template: open the v4-template link, click "Use this template", name it `BondFlux`, make it **public** from day one.
 4. Run `forge install` then `forge test`. Done when the template's Counter tests pass on your machine.
 5. Post your idea in the Discord #hook-ideas channel and ask for feedback. Also look at #form-a-team if you want a Solidity-strong teammate.
 6. Open the Hooks Directory GitHub export (the link is in the directory page intro), search for "curator", "bond", "slash", "benchmark", "performance fee", and note anything close. This is your originality check.
