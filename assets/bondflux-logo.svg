@@ -1,37 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="260" viewBox="0 0 1120 260" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="200" viewBox="0 0 760 200" role="img" aria-labelledby="title desc">
   <title id="title">BondFlux</title>
-  <desc id="desc">A clean BondFlux mark with a bonded vault and flowing liquidity paths</desc>
+  <desc id="desc">A compact BondFlux mark with a bonded vault and flowing liquidity paths</desc>
 
-  <rect width="1120" height="260" rx="28" fill="#F2EBDD"/>
+  <rect width="760" height="200" rx="24" fill="#F2EBDD"/>
 
-  <g transform="translate(36 34)">
-    <rect width="192" height="192" rx="40" fill="#292624"/>
+  <g transform="translate(28 28)">
+    <rect width="144" height="144" rx="32" fill="#292624"/>
 
-    <path d="M96 35L153 68V132L96 165L39 132V68Z"
+    <path d="M72 26L115 51V101L72 126L29 101V51Z"
           fill="#F2EBDD"/>
-    <path d="M96 35V165M39 68L153 132M153 68L39 132"
-          fill="none" stroke="#C96A3D" stroke-width="10"
+    <path d="M72 26V126M29 51L115 101M115 51L29 101"
+          fill="none" stroke="#C96A3D" stroke-width="8"
           stroke-linecap="round" stroke-linejoin="round"/>
 
-    <circle cx="96" cy="96" r="25" fill="#292624"/>
-    <path d="M96 77L112 96L96 115L80 96Z" fill="#DDAA52"/>
+    <circle cx="72" cy="72" r="19" fill="#292624"/>
+    <path d="M72 58L84 72L72 86L60 72Z" fill="#DDAA52"/>
 
-    <path d="M54 132C68 118 78 118 96 132C114 146 126 146 140 132"
-          fill="none" stroke="#C96A3D" stroke-width="8"
+    <path d="M40 99C51 88 59 88 72 99C85 110 94 110 105 99"
+          fill="none" stroke="#C96A3D" stroke-width="6"
           stroke-linecap="round"/>
   </g>
 
-  <g transform="translate(270 50)">
-    <text x="0" y="116"
+  <g transform="translate(196 42)">
+    <text x="0" y="94"
           font-family="Georgia, 'Times New Roman', serif"
-          font-size="112" font-weight="700" letter-spacing="-5"
+          font-size="84" font-weight="700" letter-spacing="-4"
           fill="#292624">Bond</text>
-    <text x="390" y="116"
+    <text x="292" y="94"
           font-family="Georgia, 'Times New Roman', serif"
-          font-size="112" font-weight="700" letter-spacing="-5"
+          font-size="84" font-weight="700" letter-spacing="-4"
           fill="#C96A3D">Flux</text>
 
-    <rect x="4" y="144" width="740" height="8" rx="4" fill="#D8CDB5"/>
-    <rect x="4" y="144" width="430" height="8" rx="4" fill="#DDAA52"/>
+    <rect x="4" y="116" width="530" height="6" rx="3" fill="#D8CDB5"/>
+    <rect x="4" y="116" width="308" height="6" rx="3" fill="#DDAA52"/>
   </g>
 </svg>

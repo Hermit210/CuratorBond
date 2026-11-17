@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/bondflux-logo.svg" alt="BondFlux" width="760">
+  <img src="./assets/bondflux-logo.svg" alt="BondFlux" width="480">
 </p>
 
 # BondFlux: Build Roadmap (Nov 17 to Dec 3, 2026)
