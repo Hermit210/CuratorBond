@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="260" viewBox="0 0 1120 260" role="img" aria-labelledby="title desc">
+  <title id="title">CuratorBond</title>
+  <desc id="desc">CuratorBond logo with a bonded liquidity vault and twin paths</desc>
+  <rect width="1120" height="260" rx="32" fill="#ffffff"/>
+
+  <g transform="translate(34 34)">
+    <rect width="192" height="192" rx="44" fill="#111827"/>
+    <path d="M96 32L150 63V126L96 160L42 126V63Z" fill="#ffffff"/>
+    <path d="M96 49L137 72V119L96 143L55 119V72Z" fill="none" stroke="#7c3aed" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M96 49V143M55 72L137 119M137 72L55 119" fill="none" stroke="#7c3aed" stroke-width="7" stroke-linecap="round" opacity=".95"/>
+    <circle cx="96" cy="96" r="18" fill="#7c3aed"/>
+    <circle cx="96" cy="96" r="8" fill="#ffffff"/>
+  </g>
+
+  <g transform="translate(260 61)">
+    <text x="0" y="94" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="82" font-weight="750" letter-spacing="-3" fill="#111827">Curator</text>
+    <text x="360" y="94" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="82" font-weight="750" letter-spacing="-3" fill="#7c3aed">Bond</text>
+    <rect x="2" y="122" width="570" height="4" rx="2" fill="#e5e7eb"/>
+    <rect x="2" y="122" width="214" height="4" rx="2" fill="#7c3aed"/>
+  </g>
+</svg>

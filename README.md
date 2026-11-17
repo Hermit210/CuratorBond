@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/curatorbond-logo.svg" alt="CuratorBond" width="760">
+</p>
+
 # CuratorBond: Build Roadmap (Nov 17 to Dec 3, 2026)
 
 Prepared for Saloni, UHI11 Hookathon. Theme: Curated Liquidity.
