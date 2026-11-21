@@ -7,24 +7,29 @@ CuratorBond is intended to let liquidity curators manage Uniswap v4 liquidity un
 - `CuratorBondHook` registers a vault/curator for a specific pool, escrows a configured ERC20 bond, and enforces range-width and per-epoch liquidity-change limits.
 - A removal followed by an addition with the same vault, pool, and position salt counts as one logical rebalance. A removal without a matching addition still consumes the limit; add-only changes also consume it.
 - Registration and top-ups require exact token receipt. Fee-on-transfer deposits revert. The configured bond token must be a standard, exact-transfer, non-rebasing ERC20; rebases cannot be reliably detected or made safe by balance-delta checks.
-- Tests cover the hook's direct callback rules and Twin fee-growth reads. They do not constitute a complete end-to-end vault integration.
+- `CuratorVault` is a minimal prototype that adds and removes liquidity through the real PoolManager unlock/callback flow. Its tests exercise that flow, but do not constitute a production-ready vault integration.
+- The vault records a passive twin snapshot using the hook's `epochStart`, measures `StateLibrary.getFeeGrowthInside` deltas, and maintains the fixed `[-600, 600]` anchor plus one persistent 1-liquidity anchor per distinct twin range, reusing the fixed anchor when ranges coincide. Curator rebalances do not change the in-epoch snapshot.
+- The vault has one immutable curator and one immutable depositor. That depositor owns all recorded shares and can withdraw only the curator position; permanent anchor positions and their accrued fees are not withdrawn. Multiple depositors, transferable shares, and partial withdrawals are not supported.
+- Tests cover the hook's direct callback rules, the vault's basic unlock flow, and Twin fee-growth reads.
 - `sim/` contains historical-data simulation code; simulated fee income and strategy behavior are not on-chain performance evidence.
 
 ## In progress
 
-- A production-usable `CuratorVault` and full PoolManager unlock/modifyLiquidity flow.
+- Hardening the prototype vault for production use, including broader deposit/withdrawal and integration coverage.
 - End-to-end validation of mined hook deployment with chain-specific PoolManager and bond-token configuration.
 
 ## Planned
 
-- Depositor shares, managed positions and twin strategy.
+- Multi-depositor share accounting and share transfers.
 - Valuation/oracle design, epoch settlement, alpha/high-water-mark accounting, performance rewards, and bond slashing.
 - Deposit/withdraw queues, safety controls, and any frontend.
 
 ## Important limitations
 
 - Bonds are denominated in the configured bond token's raw units, not necessarily pool token1. No conversion, valuation, reward, or slashing path currently exists.
-- The hook trusts a registered vault contract's `curator()` identity and callback behavior; no production vault implementation is included.
+- The hook trusts a registered vault contract's `curator()` identity and callback behavior. The current prototype has one immutable curator/depositor and one active pool position, and is not production-ready.
+- Anchors use the existing hook range and rebalance checks. The fixed `[-600, 600]` anchor therefore requires a mandate allowing 1,200 ticks; anchor additions also consume rebalance allowance. Deposit maxima must include anchor funding. Anchors are permanent, and their principal and accrued fees remain locked.
+- A withdrawal that causes the hook's epoch to roll checkpoints the prior twin; a new twin snapshot is deferred until the curator opens another position.
 - A standard ERC20 interface cannot establish that a token will never rebase. Deploy only with a reviewed fixed-balance, exact-transfer token.
 - No production deployment has been performed or validated.
 
