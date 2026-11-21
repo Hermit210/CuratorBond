@@ -1,0 +1,33 @@
+# Foundry build artifacts and broadcast records
+out/
+cache/
+broadcast/
+
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+id_rsa
+id_ed25519
+
+# Node and generated simulation output
+node_modules/
+sim/out/
+
+# Logs and coverage
+*.log
+npm-debug.log*
+logs/
+log/
+coverage/
+lcov.info
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -1,12 +1,244 @@
+# CuratorBond
+
+CuratorBond is intended to let liquidity curators manage Uniswap v4 liquidity under enforceable mandates, with collateral at risk and future performance-based rewards or penalties. Those rewards and penalties are not implemented yet.
+
+## Implemented today
+
+- `CuratorBondHook` registers a vault/curator for a specific pool, escrows a configured ERC20 bond, and enforces range-width and per-epoch liquidity-change limits.
+- A removal followed by an addition with the same vault, pool, and position salt counts as one logical rebalance. A removal without a matching addition still consumes the limit; add-only changes also consume it.
+- Registration and top-ups require exact token receipt. Fee-on-transfer deposits revert. The configured bond token must be a standard, exact-transfer, non-rebasing ERC20; rebases cannot be reliably detected or made safe by balance-delta checks.
+- Tests cover the hook's direct callback rules and Twin fee-growth reads. They do not constitute a complete end-to-end vault integration.
+- `sim/` contains historical-data simulation code; simulated fee income and strategy behavior are not on-chain performance evidence.
+
+## In progress
+
+- A production-usable `CuratorVault` and full PoolManager unlock/modifyLiquidity flow.
+- End-to-end validation of mined hook deployment with chain-specific PoolManager and bond-token configuration.
+
+## Planned
+
+- Depositor shares, managed positions and twin strategy.
+- Valuation/oracle design, epoch settlement, alpha/high-water-mark accounting, performance rewards, and bond slashing.
+- Deposit/withdraw queues, safety controls, and any frontend.
+
+## Important limitations
+
+- Bonds are denominated in the configured bond token's raw units, not necessarily pool token1. No conversion, valuation, reward, or slashing path currently exists.
+- The hook trusts a registered vault contract's `curator()` identity and callback behavior; no production vault implementation is included.
+- A standard ERC20 interface cannot establish that a token will never rebase. Deploy only with a reviewed fixed-balance, exact-transfer token.
+- No production deployment has been performed or validated.
+
+## Build and tests
+
+```bash
+forge build
+forge test
+cd sim
+npm test
+```
+
+The CuratorBond hook deployment script expects `CURATOR_BOND_TOKEN`, `CURATOR_BASE_BOND`, `CURATOR_BOND_PER_RISK_UNIT`, and `CURATOR_EPOCH_LENGTH` to be set. Its CREATE2 address mining uses the hook's actual permission mask. The remaining template pool/liquidity scripts are not a CuratorBond vault flow and must not be treated as operational integration.
+
+## Inherited Foundry template reference
+
+# Uniswap v4 Hook Template
+
+**A template for writing Uniswap v4 Hooks 🦄**
+
+### Get Started
+
+This template provides a starting point for writing Uniswap v4 Hooks, including a simple example and preconfigured test environment. Start by creating a new repository using the "Use this template" button at the top right of this page. Alternatively you can also click this link:
+
+[![Use this Template](https://img.shields.io/badge/Use%20this%20Template-101010?style=for-the-badge&logo=github)](https://github.com/uniswapfoundation/v4-template/generate)
+
+1. The example hook [Counter.sol](src/Counter.sol) demonstrates the `beforeSwap()` and `afterSwap()` hooks
+2. The test template [Counter.t.sol](test/Counter.t.sol) preconfigures the v4 pool manager, test tokens, and test liquidity.
+
+<details>
+<summary>Updating to v4-template:latest</summary>
+
+This template is actively maintained -- you can update the v4 dependencies, scripts, and helpers:
+
+```bash
+git remote add template https://github.com/uniswapfoundation/v4-template
+git fetch template
+git merge template/main <BRANCH> --allow-unrelated-histories
+```
+
+</details>
+
+### Requirements
+
+This template is designed to work with Foundry (stable). If you are using Foundry Nightly, you may encounter compatibility issues. You can update your Foundry installation to the latest stable version by running:
+
+```
+foundryup
+```
+
+To set up the project, run the following commands in your terminal to install dependencies and run the tests:
+
+```
+forge install
+forge test
+```
+
+### Local Development
+
+Other than writing unit tests (recommended!), you can only deploy & test hooks on [anvil](https://book.getfoundry.sh/anvil/) locally. Scripts are available in the `script/` directory, which can be used to deploy hooks, create pools, provide liquidity and swap tokens. The scripts support both local `anvil` environment as well as running them directly on a production network.
+
+The generic pool, liquidity, and swap scripts are inherited template examples. They do not implement CuratorBond vault authorization or an end-to-end CuratorBond deployment.
+
+### Executing locally with using **Anvil**:
+
+1. Start Anvil (or fork a specific chain using anvil):
+
+```bash
+anvil
+```
+
+or
+
+```bash
+anvil --fork-url <YOUR_RPC_URL>
+```
+
+2. Execute scripts:
+
+```bash
+forge script script/00_DeployHook.s.sol \
+    --rpc-url http://localhost:8545 \
+    --private-key <PRIVATE_KEY> \
+    --broadcast
+```
+
+### Using **RPC URLs** (actual transactions):
+
+:::info
+It is best to not store your private key even in .env or enter it directly in the command line. Instead use the `--account` flag to select your private key from your keystore.
+:::
+
+### Follow these steps if you have not stored your private key in the keystore:
+
+<details>
+
+1. Add your private key to the keystore:
+
+```bash
+cast wallet import <SET_A_NAME_FOR_KEY> --interactive
+```
+
+2. You will prompted to enter your private key and set a password, fill and press enter:
+
+```
+Enter private key: <YOUR_PRIVATE_KEY>
+Enter keystore password: <SET_NEW_PASSWORD>
+```
+
+You should see this:
+
+```
+`<YOUR_WALLET_PRIVATE_KEY_NAME>` keystore was saved successfully. Address: <YOUR_WALLET_ADDRESS>
+```
+
+::: warning
+Use `history -c` to clear your command history.
+:::
+
+</details>
+
+1. Execute scripts:
+
+```bash
+forge script script/00_DeployHook.s.sol \
+    --rpc-url <YOUR_RPC_URL> \
+    --account <YOUR_WALLET_PRIVATE_KEY_NAME> \
+    --sender <YOUR_WALLET_ADDRESS> \
+    --broadcast
+```
+
+You will prompted to enter your wallet password, fill and press enter:
+
+```
+Enter keystore password: <YOUR_PASSWORD>
+```
+
+### Key Modifications to note:
+
+1. Update the `token0` and `token1` addresses in the `BaseScript.sol` file to match the tokens you want to use in the network of your choice for sepolia and mainnet deployments.
+2. Update the `token0Amount` and `token1Amount` in the `CreatePoolAndAddLiquidity.s.sol` file to match the amount of tokens you want to provide liquidity with.
+3. Update the `token0Amount` and `token1Amount` in the `AddLiquidity.s.sol` file to match the amount of tokens you want to provide liquidity with.
+4. Update the `amountIn` and `amountOutMin` in the `Swap.s.sol` file to match the amount of tokens you want to swap.
+
+### Verifying the hook contract
+
+```bash
+forge verify-contract \
+  --rpc-url <URL> \
+  --chain <CHAIN_NAME_OR_ID> \
+  # Generally etherscan
+  --verifier <Verification_Provider> \
+  # Use --etherscan-api-key <ETHERSCAN_API_KEY> if you are using etherscan
+  --verifier-api-key <Verification_Provider_API_KEY> \
+  --constructor-args <ABI_ENCODED_ARGS> \
+  --num-of-optimizations <OPTIMIZER_RUNS> \
+  <Contract_Address> \
+  <path/to/Contract.sol:ContractName>
+  --watch
+```
+
+### Troubleshooting
+
+<details>
+
+#### Permission Denied
+
+When installing dependencies with `forge install`, Github may throw a `Permission Denied` error
+
+Typically caused by missing Github SSH keys, and can be resolved by following the steps [here](https://docs.github.com/en/github/authenticating-to-github/connecting-to-github-with-ssh)
+
+Or [adding the keys to your ssh-agent](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent#adding-your-ssh-key-to-the-ssh-agent), if you have already uploaded SSH keys
+
+#### Anvil fork test failures
+
+Some versions of Foundry may limit contract code size to ~25kb, which could prevent local tests to fail. You can resolve this by setting the `code-size-limit` flag
+
+```
+anvil --code-size-limit 40000
+```
+
+#### Hook deployment failures
+
+Hook deployment failures are caused by incorrect flags or incorrect salt mining
+
+1. Verify the flags are in agreement:
+   - `getHookCalls()` returns the correct flags
+   - `flags` provided to `HookMiner.find(...)`
+2. Verify salt mining is correct:
+   - In **forge test**: the _deployer_ for: `new Hook{salt: salt}(...)` and `HookMiner.find(deployer, ...)` are the same. This will be `address(this)`. If using `vm.prank`, the deployer will be the pranking address
+   - In **forge script**: the deployer must be the CREATE2 Proxy: `0x4e59b44847b379578588920cA78FbF26c0B4956C`
+     - If anvil does not have the CREATE2 deployer, your foundry may be out of date. You can update it with `foundryup`
+
+</details>
+
+### Additional Resources
+
+- [Uniswap v4 docs](https://docs.uniswap.org/contracts/v4/overview)
+- [v4-periphery](https://github.com/uniswap/v4-periphery)
+- [v4-core](https://github.com/uniswap/v4-core)
+- [v4-by-example](https://v4-by-example.org)
+## Historical build roadmap (design intent, not implementation evidence)
+
+The roadmap below records intended future work. Features listed as planned here are not implemented unless explicitly listed under “Implemented today” above. Dates and event-specific instructions may be stale.
+
 <p align="center">
   <img src="./assets/bondflux-logo.svg" alt="BondFlux" width="480">
 </p>
 
-# BondFlux: Build Roadmap (Nov 17 to Dec 3, 2026)
+# CuratorBond / BondFlux: Historical Build Roadmap
 
 Prepared for Saloni, UHI11 Hookathon. Theme: Curated Liquidity.
 
-**How to read this.** Follow the phases in order. Each step says what to do, how to know it is done, and where to look. Items marked **[unverified]** are links or function names I could not check, so confirm them before relying on them. Nothing in this plan has been compiled or tested.
+**How to read this.** This section is a roadmap, not a status report. Follow-up plans and example pseudocode here do not imply that the functionality has been implemented or verified.
 
 ## 0. Timeline reality check
 
@@ -120,7 +352,7 @@ struct Epoch { uint64 start; uint64 end; bool settled; }
 
 2. **Curator registration.** A function that takes a bond and a mandate. Bond required scales with risk: wider allowed ranges and more rebalances need a bigger bond. Start with a simple formula such as `base + k * maxRebalances * rangeWidth`. Tune it later. Tests: cannot register without the bond, cannot register a mandate that is too loose.
 3. **Hook permission flags.** You will need at least before and after add liquidity and before and after remove liquidity. Use the template's `HookMiner` to find a valid hook address. A mismatch between declared flags and the mined address is the most common deployment failure listed in the template troubleshooting.
-4. **beforeAddLiquidity and beforeRemoveLiquidity.** Reject calls that do not come from a registered vault, break the max range width, or exceed the rebalance limit. Revert with clear custom errors.
+4. **beforeAddLiquidity and beforeRemoveLiquidity.** The current hook checks the registered vault, pool, range width, and rebalance cap. A remove and add are one logical rebalance only when they use the same position salt; remove-only and add-only operations consume the limit.
 5. **afterAddLiquidity.** Create the twin record: range, liquidity from the deposit, fee-growth start values, and starting value.
 6. **Tests for this phase.** Happy path, each revert case, and a test that a non-registered address cannot manage the pool.
 
