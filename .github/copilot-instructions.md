@@ -4,10 +4,10 @@
 A Uniswap v4 hook for the UHI11 Hookathon (theme: Curated Liquidity). Curators post a bond and run a vault under a mandate that the hook enforces. Each epoch the vault is compared with a passive twin: curators earn a fee only on returns above the twin and lose bond when they underperform it. Final submission is due Dec 3, 2026, 11:59 PM PST.
 
 ## Current state (authoritative: src/, README.md, DECISIONS.md, ASSUMPTIONS.md)
-- Implemented: src/CuratorBondHook.sol (registration, bond escrow, pool-specific authorization, range and epoch rebalance checks, guarded transfers), its unit tests, twin fee-growth tests, and the simulation scaffold in sim/. Last verified: forge test 34 passed, 0 failed, 0 skipped.
-- Tests call hook callbacks directly as the PoolManager. There is NO end-to-end unlock/vault integration test yet.
-- Not implemented yet: CuratorVault, unlock flow, twin recording, valuation, settlement, performance fee, slashing, vesting, circuit breaker, simulation results, frontend.
-- Key finding: an uninitialized twin range reports wrong fee growth once the price crosses its boundary. An anchor position at the twin range (fixed tick grid, never removed during an epoch) fixes it. Twin fees come from DELTAS of feeGrowthInside. See DECISIONS.md.
+- Implemented: src/CuratorBondHook.sol (registration, bond escrow, pool-specific authorization, range and epoch rebalance checks, guarded transfers), a minimal CuratorVault using real PoolManager unlock callbacks, passive twin snapshots and anchor checkpoints, the related tests, and the simulation scaffold in sim/. Last verified: forge test 48 passed, 0 failed, 0 skipped.
+- Hook unit tests directly call callbacks as the PoolManager; CuratorVault integration tests exercise the real unlock/callback flow. Neither is a full production vault or settlement integration.
+- Not implemented yet: twin valuation, settlement, performance fee, slashing, vesting, circuit breaker, and frontend.
+- Key finding: an uninitialized twin range reports wrong fee growth once the price crosses its boundary. The vault creates a permanent 1-liquidity anchor at [-600, 600] and one persistent anchor per distinct twin range, reusing the fixed anchor when ranges coincide. Twin fee growth is measured as per-epoch DELTAS of StateLibrary.getFeeGrowthInside. See DECISIONS.md.
 - The template Counter example was removed. Do not reintroduce it.
 - Do not treat roadmap-only designs as existing implementation.
 
@@ -40,7 +40,7 @@ A Uniswap v4 hook for the UHI11 Hookathon (theme: Curated Liquidity). Curators p
 ## Architecture
 - src/CuratorBondHook.sol extends OpenZeppelin's BaseHook (@openzeppelin/uniswap-hooks/). Enabled callbacks: beforeAddLiquidity and beforeRemoveLiquidity. The deployed address must encode exactly those permission bits, so getHookPermissions() and the mined address must stay consistent. Adding afterSwap means changing the flags and re-mining the address.
 - Bond deposits use SafeERC20 with exact balance-delta checks. register and topUpBond use ReentrancyGuard.
-- Tests: test/unit/CuratorBondHook.t.sol (direct callbacks, adversarial tokens), test/unit/TwinFeeGrowth.t.sol (initialized and uninitialized ranges, anchor tests). Shared stack in test/utils/BaseTest.sol and Deployers.sol (Permit2, PoolManager, PositionManager, router, mock tokens). On chain ID 31337 they deploy local artifacts.
+- Tests: test/unit/CuratorBondHook.t.sol (direct callbacks, adversarial tokens), test/unit/CuratorVault.t.sol (real unlock flow, passive twin and anchors), and test/unit/TwinFeeGrowth.t.sol (initialized and uninitialized ranges, boundary crossings). Shared stack in test/utils/BaseTest.sol and Deployers.sol (Permit2, PoolManager, PositionManager, router, mock tokens). On chain ID 31337 they deploy local artifacts.
 - Imports use remappings.txt: @uniswap/v4-core/, @uniswap/v4-periphery/, @openzeppelin/uniswap-hooks/, forge-std/, permit2/, solmate/, hookmate/. Do not edit vendored code under lib/.
 
 ## Code conventions
