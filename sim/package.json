@@ -1,0 +1,10 @@
+{
+  "name": "curatorbond-simulation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "simulate": "node src/simulate.js",
+    "fetch-binance": "node src/fetch-binance.js",
+    "test": "node --test"
+  }
+}
