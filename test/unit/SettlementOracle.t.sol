@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 
+import {IAggregatorV3} from "../../src/interfaces/IAggregatorV3.sol";
 import {SettlementOracle} from "../../src/oracle/SettlementOracle.sol";
 import {MockAggregatorV3, MockTokenDecimals} from "../mocks/MockAggregatorV3.sol";
 
@@ -110,6 +111,38 @@ contract SettlementOracleTest is Test {
         uint160 sqrtPriceX96 = _sqrtPriceForTwoThousand();
         uint256 deviationBps = oracle.validatePoolPrice(sqrtPriceX96);
         assertLe(deviationBps, 100);
+    }
+
+    function testPairedSnapshotReturnsPricesRoundsTimestampsAndDeviation() public {
+        uint256 updatedAt0 = block.timestamp - 3;
+        uint256 updatedAt1 = block.timestamp - 7;
+        feed0.setRound(4, 2_000e8, updatedAt0, updatedAt0, 4);
+        feed1.setRound(5, 1e8, updatedAt1, updatedAt1, 5);
+
+        vm.expectCall(address(feed0), abi.encodeWithSelector(IAggregatorV3.latestRoundData.selector), 1);
+        vm.expectCall(address(feed1), abi.encodeWithSelector(IAggregatorV3.latestRoundData.selector), 1);
+        SettlementOracle.PriceSnapshot memory snapshot = oracle.getPriceSnapshot(_sqrtPriceForTwoThousand());
+
+        assertEq(snapshot.price0UsdWad, 2_000e18);
+        assertEq(snapshot.price1UsdWad, 1e18);
+        assertEq(snapshot.roundId0, 4);
+        assertEq(snapshot.roundId1, 5);
+        assertEq(snapshot.updatedAt0, updatedAt0);
+        assertEq(snapshot.updatedAt1, updatedAt1);
+        assertLe(snapshot.poolPriceDeviationBps, 100);
+    }
+
+    function testPairedSnapshotRejectsPoolPriceDeviation() public {
+        feed0.setRound(2, 2_021e8, block.timestamp, block.timestamp, 2);
+        uint160 sqrtPriceX96 = _sqrtPriceForTwoThousand();
+        uint256 poolImpliedPrice = oracle.poolPriceToken1PerToken0Wad(sqrtPriceX96);
+        uint256 difference = poolImpliedPrice > 2_021e18 ? poolImpliedPrice - 2_021e18 : 2_021e18 - poolImpliedPrice;
+        uint256 maximumDifference = FullMath.mulDiv(2_021e18, 100, 10_000);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(SettlementOracle.PoolPriceDeviationExceeded.selector, difference, maximumDifference)
+        );
+        oracle.getPriceSnapshot(sqrtPriceX96);
     }
 
     function testRejectsUnorderedPoolCurrencies() public {

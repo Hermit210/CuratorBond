@@ -33,6 +33,16 @@ contract SettlementOracle {
         uint8 feedDecimals;
     }
 
+    struct PriceSnapshot {
+        uint256 price0UsdWad;
+        uint256 price1UsdWad;
+        uint80 roundId0;
+        uint80 roundId1;
+        uint256 updatedAt0;
+        uint256 updatedAt1;
+        uint256 poolPriceDeviationBps;
+    }
+
     address public immutable token0;
     address public immutable token1;
     address public immutable bondToken;
@@ -78,8 +88,29 @@ contract SettlementOracle {
         FeedConfig memory config = _feedConfigs[token];
         if (address(config.feed) == address(0)) revert UnsupportedToken();
 
-        (uint80 roundId, int256 answer, uint256 startedAt, uint256 timestamp, uint80 answeredInRound) =
-            config.feed.latestRoundData();
+        (price, updatedAt,) = _readPrice(config);
+    }
+
+    function getPriceSnapshot(uint160 sqrtPriceX96) external view returns (PriceSnapshot memory snapshot) {
+        FeedConfig memory config0 = _feedConfigs[token0];
+        FeedConfig memory config1 = _feedConfigs[token1];
+        if (address(config0.feed) == address(0) || address(config1.feed) == address(0)) revert UnsupportedToken();
+
+        (snapshot.price0UsdWad, snapshot.updatedAt0, snapshot.roundId0) = _readPrice(config0);
+        (snapshot.price1UsdWad, snapshot.updatedAt1, snapshot.roundId1) = _readPrice(config1);
+        snapshot.poolPriceDeviationBps = _validatePoolPrice(sqrtPriceX96, snapshot.price0UsdWad, snapshot.price1UsdWad);
+    }
+
+    function _readPrice(FeedConfig memory config)
+        private
+        view
+        returns (uint256 price, uint256 updatedAt, uint80 roundId)
+    {
+        uint256 startedAt;
+        uint256 timestamp;
+        int256 answer;
+        uint80 answeredInRound;
+        (roundId, answer, startedAt, timestamp, answeredInRound) = config.feed.latestRoundData();
         if (roundId == 0 || startedAt == 0 || timestamp == 0 || startedAt > timestamp || answeredInRound < roundId) {
             revert IncompleteRound();
         }
@@ -108,9 +139,17 @@ contract SettlementOracle {
     }
 
     function validatePoolPrice(uint160 sqrtPriceX96) external view returns (uint256 deviationBps) {
-        uint256 poolRatioWad = poolPriceToken1PerToken0Wad(sqrtPriceX96);
         (uint256 price0UsdWad,) = priceUsdWad(token0);
         (uint256 price1UsdWad,) = priceUsdWad(token1);
+        return _validatePoolPrice(sqrtPriceX96, price0UsdWad, price1UsdWad);
+    }
+
+    function _validatePoolPrice(uint160 sqrtPriceX96, uint256 price0UsdWad, uint256 price1UsdWad)
+        private
+        view
+        returns (uint256 deviationBps)
+    {
+        uint256 poolRatioWad = poolPriceToken1PerToken0Wad(sqrtPriceX96);
         uint256 poolImpliedPrice0UsdWad = FullMath.mulDiv(poolRatioWad, price1UsdWad, WAD);
 
         uint256 difference = poolImpliedPrice0UsdWad > price0UsdWad
