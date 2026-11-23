@@ -150,7 +150,7 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         ModifyLiquidityParams calldata params,
         bytes calldata
     ) internal override returns (bytes4) {
-        address curator = _validateLiquidityChange(sender, key.toId());
+        address curator = _validateLiquidityChange(sender, key.toId(), true);
         Curator storage curatorState = curators[curator];
 
         int24 lower = params.tickLower;
@@ -168,7 +168,7 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         ModifyLiquidityParams calldata params,
         bytes calldata
     ) internal override returns (bytes4) {
-        address curator = _validateLiquidityChange(sender, key.toId());
+        address curator = _validateLiquidityChange(sender, key.toId(), false);
         Curator storage curatorState = curators[curator];
 
         int24 lower = params.tickLower;
@@ -176,7 +176,7 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         int24 rangeWidth = upper - lower;
         if (rangeWidth > curatorState.mandate.maxRangeWidthTicks) revert MandateRangeExceeded();
 
-        if (params.liquidityDelta < 0) {
+        if (params.liquidityDelta < 0 && block.timestamp < uint256(curatorState.epochStart) + epochLength) {
             uint64 currentEpoch = curatorState.epochStart;
             if (pendingRemovalEpoch[sender][key.toId()][params.salt] != currentEpoch) {
                 pendingRemovalEpoch[sender][key.toId()][params.salt] = currentEpoch;
@@ -210,14 +210,17 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         emit RebalanceRecorded(vault, curatorState.rebalancesThisEpoch);
     }
 
-    function _validateLiquidityChange(address vault, PoolId poolId) private returns (address curator) {
+    function _validateLiquidityChange(address vault, PoolId poolId, bool advanceEpoch)
+        private
+        returns (address curator)
+    {
         if (!registeredVault[vault]) revert VaultNotRegistered();
         curator = vaultToCurator[vault];
         if (vaultCuratorByPool[vault][poolId] != curator) revert VaultNotRegistered();
         if (curators[curator].frozen) revert CuratorFrozen();
 
         Curator storage curatorState = curators[curator];
-        if (block.timestamp >= curatorState.epochStart + epochLength) {
+        if (advanceEpoch && block.timestamp >= uint256(curatorState.epochStart) + epochLength) {
             curatorState.epochStart = uint64(block.timestamp);
             curatorState.rebalancesThisEpoch = 0;
         }

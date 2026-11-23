@@ -624,10 +624,11 @@ contract CuratorVaultTest is BaseTest {
 
         vault.withdrawAll();
 
-        uint64 newEpoch = _hookEpochStart();
+        uint64 hookEpoch = _hookEpochStart();
         CuratorVault.TwinPosition memory closedTwin = vault.getTwinPosition(previousEpoch);
-        assertGt(newEpoch, previousEpoch);
-        assertEq(vault.currentTwinEpochStart(), newEpoch);
+        assertEq(hookEpoch, previousEpoch);
+        assertEq(vault.currentTwinEpochStart(), previousEpoch);
+        assertTrue(vault.vaultClosed());
         assertEq(closedTwin.feeGrowthInside0EndX128, previousGrowth0);
         assertEq(closedTwin.feeGrowthInside1EndX128, previousGrowth1);
         vm.expectRevert(CuratorVault.TwinPositionNotInitialized.selector);
@@ -638,27 +639,119 @@ contract CuratorVaultTest is BaseTest {
 
         _syncOracleToPoolPrice();
         (uint256 amount0Max, uint256 amount1Max) = _amountsForPositionAtCurrentPrice(-120, 120, POSITION_LIQUIDITY);
-        vm.expectRevert(CuratorVault.DepositDuringActiveEpoch.selector);
+        vm.expectRevert(CuratorVault.VaultClosed.selector);
         vm.prank(curator);
         vault.depositAndAddLiquidity(poolKey, -120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
 
-        vm.warp(uint256(newEpoch) + hook.epochLength());
+        vm.warp(uint256(previousEpoch) + 2 * hook.epochLength());
         _syncOracleToPoolPrice();
+        vm.expectRevert(CuratorVault.VaultClosed.selector);
+        vm.prank(curator);
+        vault.depositAndAddLiquidity(poolKey, -120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
+
+        vm.expectRevert(CuratorVault.VaultClosed.selector);
+        vm.prank(curator);
+        vault.rebalance(-120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
+
+        vm.expectRevert(CuratorVault.VaultClosed.selector);
+        vault.settleEpoch();
+
+        vm.expectRevert(CuratorVault.EpochSettlementNotFound.selector);
+        vault.getEpochSettlement(previousEpoch);
+
+        _assertAnchorLiquidity(-600, 600);
+        _assertAnchorLiquidity(TICK_LOWER, TICK_UPPER);
+    }
+
+    function testNormalSettledReEntrySucceedsWithFreshBaseline() public {
+        _depositAndAddLiquidity();
+        _addWideSupportVault();
+        _swap(1e18, true);
+        _swap(1e18, false);
+
+        uint64 previousEpoch = vault.currentTwinEpochStart();
+        CuratorVault.TwinPosition memory previousTwin = vault.getTwinPosition(previousEpoch);
+        (uint256 previousGrowth0, uint256 previousGrowth1) =
+            poolManager.getFeeGrowthInside(poolId, previousTwin.tickLower, previousTwin.tickUpper);
+
+        vm.warp(uint256(previousEpoch) + hook.epochLength());
+        _syncOracleToPoolPrice();
+        vault.settleEpoch();
+
+        assertTrue(vault.getEpochSettlement(previousEpoch).settled);
+
+        vault.withdrawAll();
+
+        assertFalse(vault.vaultClosed());
+        assertEq(vault.positionLiquidity(), 0);
+        assertEq(vault.totalShares(), 0);
+        CuratorVault.TwinPosition memory closedTwin = vault.getTwinPosition(previousEpoch);
+        assertEq(closedTwin.feeGrowthInside0EndX128, previousGrowth0);
+        assertEq(closedTwin.feeGrowthInside1EndX128, previousGrowth1);
+
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPositionAtCurrentPrice(-120, 120, POSITION_LIQUIDITY);
         vm.prank(curator);
         vault.depositAndAddLiquidity(poolKey, -120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
 
         uint64 depositEpoch = vault.currentTwinEpochStart();
-        assertGt(depositEpoch, newEpoch);
+        assertGt(depositEpoch, previousEpoch);
+        assertEq(depositEpoch, _hookEpochStart());
+
         CuratorVault.TwinPosition memory currentTwin = vault.getTwinPosition(depositEpoch);
         assertEq(currentTwin.tickLower, -120);
         assertEq(currentTwin.tickUpper, 120);
         assertEq(currentTwin.liquidity, POSITION_LIQUIDITY);
+
+        CuratorVault.ValuationSnapshot memory baseline = vault.getEpochValuationSnapshot(depositEpoch);
+        assertTrue(baseline.comparable);
+        assertEq(baseline.epochStart, depositEpoch);
+
         (uint256 delta0, uint256 delta1) = vault.getCurrentTwinFeeGrowthDelta();
         assertEq(delta0, 0);
         assertEq(delta1, 0);
-        _assertAnchorLiquidity(-120, 120);
-        _assertAnchorLiquidity(TICK_LOWER, TICK_UPPER);
+
+        _swap(1e18, true);
+        (delta0, delta1) = vault.getCurrentTwinFeeGrowthDelta();
+        assertTrue(delta0 > 0 || delta1 > 0, "new epoch swap should accrue twin fee growth");
+
         _assertAnchorLiquidity(-600, 600);
+        _assertAnchorLiquidity(TICK_LOWER, TICK_UPPER);
+        _assertAnchorLiquidity(-120, 120);
+        assertEq(vault.anchorPositionCount(), 3);
+    }
+
+    function testEarlyUnsettledWithdrawalClosesVaultPermanently() public {
+        _depositAndAddLiquidity();
+        uint64 epochStart = vault.currentTwinEpochStart();
+        assertFalse(vault.vaultClosed());
+
+        vm.warp(uint256(epochStart) + 1 hours);
+        vault.withdrawAll();
+
+        assertTrue(vault.vaultClosed());
+        assertEq(vault.positionLiquidity(), 0);
+        assertEq(vault.totalShares(), 0);
+
+        (uint256 amount0Max, uint256 amount1Max) =
+            _amountsForPositionAtCurrentPrice(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
+        vm.expectRevert(CuratorVault.VaultClosed.selector);
+        vm.prank(curator);
+        vault.depositAndAddLiquidity(poolKey, TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
+
+        vm.expectRevert(CuratorVault.VaultClosed.selector);
+        vm.prank(curator);
+        vault.rebalance(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
+
+        vm.warp(uint256(epochStart) + hook.epochLength());
+        _syncOracleToPoolPrice();
+        vm.expectRevert(CuratorVault.VaultClosed.selector);
+        vault.settleEpoch();
+
+        vm.expectRevert(CuratorVault.EpochSettlementNotFound.selector);
+        vault.getEpochSettlement(epochStart);
+
+        vm.expectRevert(CuratorVault.InvalidPosition.selector);
+        vault.withdrawAll();
     }
 
     function testRejectsUnauthorizedLiquidityManagement() public {
