@@ -339,6 +339,37 @@ contract CuratorBondHookTest is BaseTest {
         assertEq(newStart, uint64(block.timestamp));
     }
 
+    function testExpiredRemovalDefersEpochStartUntilLiquidityIsAdded() public {
+        Mandate memory mandate = validMandate();
+        mandate.maxRebalancesPerEpoch = 1;
+        bondToken.approve(address(hook), hook.requiredBond(mandate));
+
+        PoolKey memory key =
+            PoolKey(Currency.wrap(address(0x11)), Currency.wrap(address(0x22)), 3000, 60, IHooks(address(hook)));
+        hook.register(address(vault), key.toId(), mandate);
+        bytes32 salt = bytes32(uint256(1));
+        ModifyLiquidityParams memory removeParams =
+            ModifyLiquidityParams({tickLower: -300, tickUpper: 300, liquidityDelta: -1, salt: salt});
+        ModifyLiquidityParams memory addParams =
+            ModifyLiquidityParams({tickLower: -300, tickUpper: 300, liquidityDelta: 1, salt: salt});
+
+        (,,,,, uint64 start,) = hook.curators(address(this));
+        vm.warp(uint256(start) + hook.epochLength());
+        vm.prank(address(poolManager));
+        hook.beforeRemoveLiquidity(address(vault), key, removeParams, "");
+
+        (,,,, uint24 countAfterRemoval, uint64 epochAfterRemoval,) = hook.curators(address(this));
+        assertEq(epochAfterRemoval, start);
+        assertEq(countAfterRemoval, 0);
+
+        vm.prank(address(poolManager));
+        hook.beforeAddLiquidity(address(vault), key, addParams, "");
+
+        (,,,, uint24 countAfterAdd, uint64 epochAfterAdd,) = hook.curators(address(this));
+        assertEq(epochAfterAdd, uint64(block.timestamp));
+        assertEq(countAfterAdd, 1);
+    }
+
     function testRejectsFeeOnTransferRegistrationAndRollsBack() public {
         FeeOnTransferBondToken feeToken = new FeeOnTransferBondToken();
         feeToken.setFeeBps(100);
