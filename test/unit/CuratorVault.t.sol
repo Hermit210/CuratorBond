@@ -109,6 +109,8 @@ contract CuratorVaultTest is BaseTest {
         assertEq(twin.tickLower, TICK_LOWER);
         assertEq(twin.tickUpper, TICK_UPPER);
         assertEq(twin.liquidity, POSITION_LIQUIDITY);
+        assertEq(twin.idleToken0Start, 0);
+        assertEq(twin.idleToken1Start, 0);
         assertTrue(vault.isTwinAnchorInitialized(poolId, -600, 600));
         assertTrue(vault.isTwinAnchorInitialized(poolId, TICK_LOWER, TICK_UPPER));
 
@@ -130,6 +132,8 @@ contract CuratorVaultTest is BaseTest {
         assertTrue(baseline.comparable);
         assertEq(baseline.curatorPrincipal0, baseline.twinPrincipal0);
         assertEq(baseline.curatorPrincipal1, baseline.twinPrincipal1);
+        assertEq(baseline.twinIdle0, baseline.curatorIdle0);
+        assertEq(baseline.twinIdle1, baseline.curatorIdle1);
         assertEq(baseline.anchorReserveValueUsdWad, baseline.anchorReserve0 + baseline.anchorReserve1);
         assertGt(baseline.anchorReserveValueUsdWad, 0);
         assertEq(
@@ -163,12 +167,13 @@ contract CuratorVaultTest is BaseTest {
         assertEq(current.curatorStrategyValueUsdWad - baselineBefore.curatorStrategyValueUsdWad, 5e18);
     }
 
-    function testAdditionalDepositMarksEpochNonComparableWithoutReplacingBaseline() public {
+    function testAdditionalDepositDuringActiveEpochRevertsWithoutChangingBaseline() public {
         _depositAndAddLiquidity();
         uint64 epochStart = vault.currentTwinEpochStart();
         CuratorVault.ValuationSnapshot memory baselineBefore = vault.getEpochValuationSnapshot(epochStart);
 
         (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
+        vm.expectRevert(CuratorVault.DepositDuringActiveEpoch.selector);
         vm.prank(curator);
         vault.depositAndAddLiquidity(poolKey, TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
 
@@ -176,34 +181,90 @@ contract CuratorVaultTest is BaseTest {
         CuratorVault.ValuationSnapshot memory current = vault.getCurrentValuation();
         assertEq(baselineAfter.observedAt, baselineBefore.observedAt);
         assertEq(baselineAfter.curatorStrategyValueUsdWad, baselineBefore.curatorStrategyValueUsdWad);
-        assertFalse(baselineAfter.comparable);
-        assertFalse(current.comparable);
+        assertTrue(baselineAfter.comparable);
+        assertTrue(current.comparable);
         assertEq(vault.getTwinPosition(epochStart).liquidity, POSITION_LIQUIDITY);
+        assertEq(vault.totalShares(), POSITION_LIQUIDITY);
     }
 
     function testTwinValuationUsesRecordedRangeAndLiquidityAfterRebalance() public {
-        _depositAndAddLiquidity();
+        _depositPosition(-120, 120, POSITION_LIQUIDITY);
         uint64 epochStart = vault.currentTwinEpochStart();
         CuratorVault.ValuationSnapshot memory beforeRebalance = vault.getCurrentValuation();
         CuratorVault.ValuationSnapshot memory baselineBefore = vault.getEpochValuationSnapshot(epochStart);
         CuratorVault.TwinPosition memory twin = vault.getTwinPosition(epochStart);
+        uint256 depositor0Before = MockERC20(Currency.unwrap(currency0)).balanceOf(address(this));
+        uint256 depositor1Before = MockERC20(Currency.unwrap(currency1)).balanceOf(address(this));
 
-        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(-120, 120, POSITION_LIQUIDITY);
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
         vm.prank(curator);
-        vault.rebalance(-120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
+        vault.rebalance(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
 
         CuratorVault.ValuationSnapshot memory afterRebalance = vault.getCurrentValuation();
         CuratorVault.ValuationSnapshot memory baselineAfter = vault.getEpochValuationSnapshot(epochStart);
-        assertEq(twin.tickLower, TICK_LOWER);
-        assertEq(twin.tickUpper, TICK_UPPER);
+        assertEq(twin.tickLower, -120);
+        assertEq(twin.tickUpper, 120);
         assertEq(twin.liquidity, POSITION_LIQUIDITY);
         assertEq(afterRebalance.twinPrincipal0, beforeRebalance.twinPrincipal0);
         assertEq(afterRebalance.twinPrincipal1, beforeRebalance.twinPrincipal1);
         assertEq(afterRebalance.twinEstimatedFees0, beforeRebalance.twinEstimatedFees0);
         assertEq(afterRebalance.twinEstimatedFees1, beforeRebalance.twinEstimatedFees1);
         assertEq(afterRebalance.anchorReserveValueUsdWad, beforeRebalance.anchorReserveValueUsdWad);
+        assertGt(afterRebalance.curatorIdle0 + afterRebalance.curatorIdle1, 0);
+        assertEq(MockERC20(Currency.unwrap(currency0)).balanceOf(address(this)), depositor0Before);
+        assertEq(MockERC20(Currency.unwrap(currency1)).balanceOf(address(this)), depositor1Before);
         assertEq(baselineAfter.observedAt, baselineBefore.observedAt);
-        assertFalse(afterRebalance.comparable);
+        assertTrue(afterRebalance.comparable);
+    }
+
+    function testTwinSnapshotRecordsStartingIdleCapital() public {
+        MockERC20(Currency.unwrap(currency0)).mint(address(vault), 2e18);
+        MockERC20(Currency.unwrap(currency1)).mint(address(vault), 3e18);
+        _depositAndAddLiquidity();
+
+        uint64 epochStart = vault.currentTwinEpochStart();
+        CuratorVault.TwinPosition memory twin = vault.getTwinPosition(epochStart);
+        CuratorVault.ValuationSnapshot memory baseline = vault.getEpochValuationSnapshot(epochStart);
+
+        assertEq(twin.idleToken0Start, 2e18);
+        assertEq(twin.idleToken1Start, 3e18);
+        assertEq(baseline.curatorIdle0, twin.idleToken0Start);
+        assertEq(baseline.curatorIdle1, twin.idleToken1Start);
+        assertEq(baseline.twinIdle0, twin.idleToken0Start);
+        assertEq(baseline.twinIdle1, twin.idleToken1Start);
+        assertTrue(baseline.comparable);
+    }
+
+    function testRebalanceMaximaCapVaultSpendAndFailureRollsBack() public {
+        _depositPosition(-120, 120, POSITION_LIQUIDITY);
+        uint256 depositor0Before = MockERC20(Currency.unwrap(currency0)).balanceOf(address(this));
+        uint256 depositor1Before = MockERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+
+        vm.expectRevert(CuratorVault.RebalanceAmountExceeded.selector);
+        vm.prank(curator);
+        vault.rebalance(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, 1, 1);
+
+        (uint128 oldLiquidity,,) = poolManager.getPositionInfo(poolId, address(vault), -120, 120, vault.positionSalt());
+        (uint128 attemptedLiquidity,,) =
+            poolManager.getPositionInfo(poolId, address(vault), TICK_LOWER, TICK_UPPER, vault.positionSalt());
+        assertEq(oldLiquidity, POSITION_LIQUIDITY);
+        assertEq(attemptedLiquidity, 0);
+        assertEq(vault.positionTickLower(), -120);
+        assertEq(vault.positionTickUpper(), 120);
+        assertEq(MockERC20(Currency.unwrap(currency0)).balanceOf(address(this)), depositor0Before);
+        assertEq(MockERC20(Currency.unwrap(currency1)).balanceOf(address(this)), depositor1Before);
+    }
+
+    function testRebalanceLiquidityChangeDoesNotMintOrBurnDepositorShares() public {
+        _depositPosition(-120, 120, POSITION_LIQUIDITY);
+        uint128 newLiquidity = POSITION_LIQUIDITY + POSITION_LIQUIDITY / 2;
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(TICK_LOWER, TICK_UPPER, newLiquidity);
+        vm.prank(curator);
+        vault.rebalance(TICK_LOWER, TICK_UPPER, newLiquidity, amount0Max, amount1Max);
+
+        assertEq(vault.positionLiquidity(), newLiquidity);
+        assertEq(vault.totalShares(), POSITION_LIQUIDITY);
+        assertEq(vault.sharesOf(address(this)), POSITION_LIQUIDITY);
     }
 
     function testPositionPrincipalValuationBelowInsideAndAboveRange() public {
@@ -250,6 +311,8 @@ contract CuratorVaultTest is BaseTest {
         assertEq(beforeCollection.curatorPendingFees1, expectedFees1);
         assertGt(beforeCollection.twinEstimatedFees0 + beforeCollection.twinEstimatedFees1, 0);
 
+        uint256 depositor0Before = MockERC20(Currency.unwrap(currency0)).balanceOf(address(this));
+        uint256 depositor1Before = MockERC20(Currency.unwrap(currency1)).balanceOf(address(this));
         (uint256 amount0Max, uint256 amount1Max) =
             _amountsForPositionAtCurrentPrice(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
         vm.prank(curator);
@@ -258,20 +321,22 @@ contract CuratorVaultTest is BaseTest {
         CuratorVault.ValuationSnapshot memory afterCollection = vault.getCurrentValuation();
         assertEq(afterCollection.curatorPendingFees0, 0);
         assertEq(afterCollection.curatorPendingFees1, 0);
-        assertEq(afterCollection.curatorIdle0, 0);
-        assertEq(afterCollection.curatorIdle1, 0);
-        assertFalse(afterCollection.comparable);
+        assertGe(afterCollection.curatorIdle0 + 1, expectedFees0);
+        assertGe(afterCollection.curatorIdle1 + 1, expectedFees1);
+        assertTrue(afterCollection.comparable);
+        assertEq(MockERC20(Currency.unwrap(currency0)).balanceOf(address(this)), depositor0Before);
+        assertEq(MockERC20(Currency.unwrap(currency1)).balanceOf(address(this)), depositor1Before);
     }
 
     function testTwinAndBaselineResetOnlyWhenLazyHookEpochIsObserved() public {
-        _depositAndAddLiquidity();
+        _depositPosition(-120, 120, POSITION_LIQUIDITY);
         uint64 previousEpoch = vault.currentTwinEpochStart();
         vm.warp(uint256(previousEpoch) + hook.epochLength());
         _syncOracleToPoolPrice();
 
-        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(-120, 120, POSITION_LIQUIDITY);
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
         vm.prank(curator);
-        vault.rebalance(-120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
+        vault.rebalance(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
 
         uint64 observedEpoch = vault.currentTwinEpochStart();
         CuratorVault.ValuationSnapshot memory baseline = vault.getEpochValuationSnapshot(observedEpoch);
@@ -279,8 +344,8 @@ contract CuratorVaultTest is BaseTest {
         assertGe(baseline.observedAt, observedEpoch);
         assertEq(observedEpoch, _hookEpochStart());
         assertEq(baseline.epochStart, observedEpoch);
-        assertEq(vault.getTwinPosition(observedEpoch).tickLower, -120);
-        assertEq(vault.getTwinPosition(observedEpoch).tickUpper, 120);
+        assertEq(vault.getTwinPosition(observedEpoch).tickLower, TICK_LOWER);
+        assertEq(vault.getTwinPosition(observedEpoch).tickUpper, TICK_UPPER);
         assertTrue(baseline.comparable);
         assertFalse(vault.getEpochValuationSnapshot(previousEpoch).comparable);
         assertTrue(vault.isTwinAnchorInitialized(poolId, TICK_LOWER, TICK_UPPER));
@@ -289,8 +354,11 @@ contract CuratorVaultTest is BaseTest {
     }
 
     function testWithdrawalLeavesZeroCuratorLiquidityAndDoesNotNeedOracle() public {
-        _depositAndAddLiquidity();
+        _depositPosition(-120, 120, POSITION_LIQUIDITY);
         uint64 epochStart = vault.currentTwinEpochStart();
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
+        vm.prank(curator);
+        vault.rebalance(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
         feed0.setRound(2, 1e8, block.timestamp - 1 hours - 1, block.timestamp - 1 hours - 1, 2);
         vm.expectRevert(SettlementOracle.StalePrice.selector);
         vault.getCurrentValuation();
@@ -301,6 +369,8 @@ contract CuratorVaultTest is BaseTest {
             poolManager.getPositionInfo(poolId, address(vault), TICK_LOWER, TICK_UPPER, vault.positionSalt());
         assertEq(liveLiquidity, 0);
         assertEq(vault.positionLiquidity(), 0);
+        assertEq(MockERC20(Currency.unwrap(currency0)).balanceOf(address(vault)), 0);
+        assertEq(MockERC20(Currency.unwrap(currency1)).balanceOf(address(vault)), 0);
         assertFalse(vault.getEpochValuationSnapshot(epochStart).comparable);
     }
 
@@ -327,13 +397,15 @@ contract CuratorVaultTest is BaseTest {
     }
 
     function testCuratorRebalanceLeavesPassiveTwinAndAnchorUnchanged() public {
-        _depositAndAddLiquidity();
+        _depositPosition(-120, 120, POSITION_LIQUIDITY);
         uint64 epochStart = vault.currentTwinEpochStart();
         CuratorVault.TwinPosition memory twinBefore = vault.getTwinPosition(epochStart);
-        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(-120, 120, POSITION_LIQUIDITY);
+        uint256 depositor0Before = MockERC20(Currency.unwrap(currency0)).balanceOf(address(this));
+        uint256 depositor1Before = MockERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
 
         vm.prank(curator);
-        vault.rebalance(-120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
+        vault.rebalance(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
 
         CuratorVault.TwinPosition memory twinAfter = vault.getTwinPosition(epochStart);
         assertEq(twinAfter.tickLower, twinBefore.tickLower);
@@ -341,15 +413,18 @@ contract CuratorVaultTest is BaseTest {
         assertEq(twinAfter.liquidity, twinBefore.liquidity);
         assertEq(twinAfter.feeGrowthInside0StartX128, twinBefore.feeGrowthInside0StartX128);
         assertEq(twinAfter.feeGrowthInside1StartX128, twinBefore.feeGrowthInside1StartX128);
-        assertEq(vault.positionTickLower(), -120);
-        assertEq(vault.positionTickUpper(), 120);
+        assertEq(vault.positionTickLower(), TICK_LOWER);
+        assertEq(vault.positionTickUpper(), TICK_UPPER);
+        assertEq(MockERC20(Currency.unwrap(currency0)).balanceOf(address(this)), depositor0Before);
+        assertEq(MockERC20(Currency.unwrap(currency1)).balanceOf(address(this)), depositor1Before);
+        assertGt(MockERC20(Currency.unwrap(currency0)).balanceOf(address(vault)), 0);
 
-        (uint128 oldLiquidity,,) =
+        (uint128 oldLiquidity,,) = poolManager.getPositionInfo(poolId, address(vault), -120, 120, vault.positionSalt());
+        (uint128 newLiquidity,,) =
             poolManager.getPositionInfo(poolId, address(vault), TICK_LOWER, TICK_UPPER, vault.positionSalt());
-        (uint128 newLiquidity,,) = poolManager.getPositionInfo(poolId, address(vault), -120, 120, vault.positionSalt());
         assertEq(oldLiquidity, 0);
         assertEq(newLiquidity, POSITION_LIQUIDITY);
-        _assertAnchorLiquidity(TICK_LOWER, TICK_UPPER);
+        _assertAnchorLiquidity(-120, 120);
     }
 
     function testTwinFeeGrowthMatchesStateLibraryAcrossBoundaryCrossing() public {
@@ -392,7 +467,7 @@ contract CuratorVaultTest is BaseTest {
         vm.warp(uint256(previousEpoch) + hook.epochLength());
         _syncOracleToPoolPrice();
 
-        (uint256 newAmount0Max, uint256 newAmount1Max) = _amountsForPosition(-300, 300, 50e18);
+        (uint256 newAmount0Max, uint256 newAmount1Max) = _amountsForPositionAtCurrentPrice(-300, 300, 50e18);
         vm.prank(curator);
         vault.rebalance(-300, 300, 50e18, newAmount0Max, newAmount1Max);
 
@@ -449,10 +524,18 @@ contract CuratorVaultTest is BaseTest {
 
         _syncOracleToPoolPrice();
         (uint256 amount0Max, uint256 amount1Max) = _amountsForPositionAtCurrentPrice(-120, 120, POSITION_LIQUIDITY);
+        vm.expectRevert(CuratorVault.DepositDuringActiveEpoch.selector);
         vm.prank(curator);
         vault.depositAndAddLiquidity(poolKey, -120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
 
-        CuratorVault.TwinPosition memory currentTwin = vault.getTwinPosition(newEpoch);
+        vm.warp(uint256(newEpoch) + hook.epochLength());
+        _syncOracleToPoolPrice();
+        vm.prank(curator);
+        vault.depositAndAddLiquidity(poolKey, -120, 120, POSITION_LIQUIDITY, amount0Max, amount1Max);
+
+        uint64 depositEpoch = vault.currentTwinEpochStart();
+        assertGt(depositEpoch, newEpoch);
+        CuratorVault.TwinPosition memory currentTwin = vault.getTwinPosition(depositEpoch);
         assertEq(currentTwin.tickLower, -120);
         assertEq(currentTwin.tickUpper, 120);
         assertEq(currentTwin.liquidity, POSITION_LIQUIDITY);
@@ -547,9 +630,13 @@ contract CuratorVaultTest is BaseTest {
     }
 
     function _depositAndAddLiquidity() private {
-        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition();
+        _depositPosition(TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY);
+    }
+
+    function _depositPosition(int24 tickLower, int24 tickUpper, uint128 liquidity) private {
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(tickLower, tickUpper, liquidity);
         vm.prank(curator);
-        vault.depositAndAddLiquidity(poolKey, TICK_LOWER, TICK_UPPER, POSITION_LIQUIDITY, amount0Max, amount1Max);
+        vault.depositAndAddLiquidity(poolKey, tickLower, tickUpper, liquidity, amount0Max, amount1Max);
     }
 
     function _amountsForPosition() private pure returns (uint256 amount0Max, uint256 amount1Max) {
