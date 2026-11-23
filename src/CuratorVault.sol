@@ -50,6 +50,12 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
     error InvalidAnchorIndex();
     error DepositDuringActiveEpoch();
     error RebalanceAmountExceeded();
+    error EpochNotExpired();
+    error EpochAlreadySettled();
+    error EpochNotComparable();
+    error SettlementRequired();
+    error EpochStateMismatch();
+    error EpochSettlementNotFound();
 
     event LiquidityAdded(PoolId indexed poolId, int24 tickLower, int24 tickUpper, uint128 liquidity);
     event PositionRebalanced(PoolId indexed poolId, int24 tickLower, int24 tickUpper, uint128 liquidity);
@@ -59,6 +65,15 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         uint64 indexed epochStart, PoolId indexed poolId, int24 tickLower, int24 tickUpper, uint128 liquidity
     );
     event TwinEpochCheckpointed(uint64 indexed epochStart, uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128);
+    event EpochSettlementRecorded(
+        uint64 indexed epochStart,
+        uint64 observedAt,
+        int256 alphaUsdWad,
+        uint256 curatorEndValueUsdWad,
+        uint256 twinEndValueUsdWad,
+        uint80 roundId0,
+        uint80 roundId1
+    );
 
     IPoolManager public immutable poolManager;
     SettlementOracle public immutable settlementOracle;
@@ -137,10 +152,26 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         bool comparable;
     }
 
+    struct EpochSettlement {
+        uint64 observedAt;
+        uint80 roundId0;
+        uint80 roundId1;
+        uint256 updatedAt0;
+        uint256 updatedAt1;
+        uint256 price0UsdWad;
+        uint256 price1UsdWad;
+        uint256 poolPriceDeviationBps;
+        uint256 curatorEndValueUsdWad;
+        uint256 twinEndValueUsdWad;
+        int256 alphaUsdWad;
+        bool settled;
+    }
+
     AnchorPosition[] private _anchorPositions;
     mapping(uint64 epochStart => ValuationSnapshot) private _epochValuationSnapshots;
     mapping(uint64 epochStart => bool) private _epochValuationInitialized;
     mapping(uint64 epochStart => bool) private _epochNonComparable;
+    mapping(uint64 epochStart => EpochSettlement) private _epochSettlements;
     uint256 private _accountedIdle0;
     uint256 private _accountedIdle1;
     bool private _idleAccountingInitialized;
@@ -198,6 +229,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         if (_positionInitialized) {
             if (PoolId.unwrap(positionPoolId) != PoolId.unwrap(poolId)) revert InvalidPosition();
             if (!_hookEpochExpired(key)) revert DepositDuringActiveEpoch();
+            _requireSettlementIfExpired(key);
             if (positionLiquidity != 0 && (tickLower != positionTickLower || tickUpper != positionTickUpper)) {
                 revert InvalidPosition();
             }
@@ -237,7 +269,10 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         _refund(token1, balance1Before);
 
         if (newTwinEpoch) {
-            if (previousEpochStart != currentTwinEpochStart && _epochValuationInitialized[previousEpochStart]) {
+            if (
+                previousEpochStart != currentTwinEpochStart && _epochValuationInitialized[previousEpochStart]
+                    && !_epochSettlements[previousEpochStart].settled
+            ) {
                 _epochNonComparable[previousEpochStart] = true;
             }
             _captureTwinStartingIdleBalances();
@@ -258,6 +293,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
                 || (amount0Max == 0 && amount1Max == 0)
         ) revert InvalidPosition();
 
+        _requireSettlementIfExpired(_poolKey);
         _markUnexpectedIdleBalances();
 
         uint64 previousEpochStart = currentTwinEpochStart;
@@ -284,7 +320,10 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
                 || _amountSpent(addDelta.amount1()) + anchorSpend1 > amount1Max
         ) revert RebalanceAmountExceeded();
 
-        if (newTwinEpoch && _epochValuationInitialized[previousEpochStart]) {
+        if (
+            newTwinEpoch && _epochValuationInitialized[previousEpochStart]
+                && !_epochSettlements[previousEpochStart].settled
+        ) {
             _epochNonComparable[previousEpochStart] = true;
         }
         if (newTwinEpoch) {
@@ -317,8 +356,8 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         totalShares = 0;
         uint64 previousEpochStart = currentTwinEpochStart;
         _syncTwinEpoch(_poolKey);
-        _epochNonComparable[previousEpochStart] = true;
-        _epochNonComparable[currentTwinEpochStart] = true;
+        if (!_epochSettlements[previousEpochStart].settled) _epochNonComparable[previousEpochStart] = true;
+        if (!_epochSettlements[currentTwinEpochStart].settled) _epochNonComparable[currentTwinEpochStart] = true;
 
         uint256 idle0 = token0.balanceOf(address(this));
         uint256 idle1 = token1.balanceOf(address(this));
@@ -338,9 +377,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
     function getCurrentValuation() external view returns (ValuationSnapshot memory valuation) {
         if (!_positionInitialized) revert InvalidPosition();
         valuation = _calculateValuation();
-        ValuationSnapshot storage baseline = _epochValuationSnapshots[currentTwinEpochStart];
-        valuation.comparable = _epochValuationInitialized[currentTwinEpochStart] && baseline.comparable
-            && !_epochNonComparable[currentTwinEpochStart] && _idleBalancesMatchAccounted();
+        valuation.comparable = _currentEpochComparable();
     }
 
     /// @notice Returns the immutable first valuation observed for an epoch after the vault detects its rollover.
@@ -349,9 +386,61 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         if (!_epochValuationInitialized[epochStart]) revert ValuationSnapshotNotFound();
         snapshot = _epochValuationSnapshots[epochStart];
         snapshot.comparable = snapshot.comparable && !_epochNonComparable[epochStart];
-        if (snapshot.comparable && epochStart == currentTwinEpochStart) {
+        if (snapshot.comparable && epochStart == currentTwinEpochStart && !_epochSettlements[epochStart].settled) {
             snapshot.comparable = _idleBalancesMatchAccounted();
         }
+    }
+
+    /// @notice Records observed end values and relative alpha after the current hook epoch expires.
+    /// @dev The valuation time is this call's timestamp, not necessarily the epoch boundary.
+    function settleEpoch() external nonReentrant returns (int256 alphaUsdWad) {
+        uint64 epochStart = currentTwinEpochStart;
+        if (!_epochValuationInitialized[epochStart] || !_twinEpochInitialized) revert ValuationSnapshotNotFound();
+        if (_epochSettlements[epochStart].settled) revert EpochAlreadySettled();
+
+        CuratorBondHook hook = CuratorBondHook(address(_poolKey.hooks));
+        (,,,,, uint64 hookEpochStart,) = hook.curators(curator);
+        if (hookEpochStart != epochStart) revert EpochStateMismatch();
+        if (block.timestamp < uint256(epochStart) + hook.epochLength()) revert EpochNotExpired();
+        if (!_currentEpochComparable()) revert EpochNotComparable();
+
+        ValuationSnapshot memory end = _calculateValuation();
+        ValuationSnapshot storage start = _epochValuationSnapshots[epochStart];
+        alphaUsdWad = PortfolioValuation.relativeAlphaUsdWad(
+            start.curatorGrossValueUsdWad,
+            end.curatorGrossValueUsdWad,
+            start.twinGrossValueUsdWad,
+            end.twinGrossValueUsdWad
+        );
+
+        EpochSettlement storage settlement = _epochSettlements[epochStart];
+        settlement.observedAt = end.observedAt;
+        settlement.roundId0 = end.roundId0;
+        settlement.roundId1 = end.roundId1;
+        settlement.updatedAt0 = end.updatedAt0;
+        settlement.updatedAt1 = end.updatedAt1;
+        settlement.price0UsdWad = end.price0UsdWad;
+        settlement.price1UsdWad = end.price1UsdWad;
+        settlement.poolPriceDeviationBps = end.poolPriceDeviationBps;
+        settlement.curatorEndValueUsdWad = end.curatorGrossValueUsdWad;
+        settlement.twinEndValueUsdWad = end.twinGrossValueUsdWad;
+        settlement.alphaUsdWad = alphaUsdWad;
+        settlement.settled = true;
+
+        emit EpochSettlementRecorded(
+            epochStart,
+            end.observedAt,
+            alphaUsdWad,
+            end.curatorGrossValueUsdWad,
+            end.twinGrossValueUsdWad,
+            end.roundId0,
+            end.roundId1
+        );
+    }
+
+    function getEpochSettlement(uint64 epochStart) external view returns (EpochSettlement memory settlement) {
+        settlement = _epochSettlements[epochStart];
+        if (!settlement.settled) revert EpochSettlementNotFound();
     }
 
     function anchorPositionCount() external view returns (uint256) {
@@ -521,6 +610,26 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         return block.timestamp >= uint256(epochStart) + hook.epochLength();
     }
 
+    function _requireSettlementIfExpired(PoolKey memory key) private view {
+        uint64 epochStart = currentTwinEpochStart;
+        if (!_epochValuationInitialized[epochStart]) {
+            if (positionLiquidity != 0) revert EpochStateMismatch();
+            return;
+        }
+        CuratorBondHook hook = CuratorBondHook(address(key.hooks));
+        (,,,,, uint64 hookEpochStart,) = hook.curators(curator);
+        if (hookEpochStart != epochStart) revert EpochStateMismatch();
+        if (block.timestamp >= uint256(hookEpochStart) + hook.epochLength() && !_epochSettlements[epochStart].settled) {
+            revert SettlementRequired();
+        }
+    }
+
+    function _currentEpochComparable() private view returns (bool) {
+        ValuationSnapshot storage baseline = _epochValuationSnapshots[currentTwinEpochStart];
+        return _epochValuationInitialized[currentTwinEpochStart] && baseline.comparable
+            && !_epochNonComparable[currentTwinEpochStart] && _idleBalancesMatchAccounted();
+    }
+
     function _setAccountedIdleBalances() private {
         _accountedIdle0 = IERC20(Currency.unwrap(_poolKey.currency0)).balanceOf(address(this));
         _accountedIdle1 = IERC20(Currency.unwrap(_poolKey.currency1)).balanceOf(address(this));
@@ -534,7 +643,10 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
     }
 
     function _markUnexpectedIdleBalances() private {
-        if (_idleAccountingInitialized && !_idleBalancesMatchAccounted()) {
+        if (
+            _idleAccountingInitialized && !_idleBalancesMatchAccounted()
+                && !_epochSettlements[currentTwinEpochStart].settled
+        ) {
             _epochNonComparable[currentTwinEpochStart] = true;
         }
     }
