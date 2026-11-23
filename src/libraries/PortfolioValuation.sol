@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {FullMath} from "@uniswap/v4-core/src/libraries/FullMath.sol";
+import {SqrtPriceMath} from "@uniswap/v4-core/src/libraries/SqrtPriceMath.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
+
+library PortfolioValuation {
+    error InvalidPositionRange();
+    error InvalidDecimals();
+    error ValueOutOfRange();
+
+    uint256 internal constant WAD = 1e18;
+    uint256 internal constant Q128 = 1 << 128;
+    uint8 internal constant MAX_TOKEN_DECIMALS = 36;
+
+    function tokenValueUsdWad(uint256 amountRaw, uint8 tokenDecimals, uint256 priceUsdWad)
+        internal
+        pure
+        returns (uint256)
+    {
+        if (tokenDecimals > MAX_TOKEN_DECIMALS) revert InvalidDecimals();
+        return FullMath.mulDiv(amountRaw, priceUsdWad, 10 ** uint256(tokenDecimals));
+    }
+
+    function portfolioValueUsdWad(
+        uint256 amount0,
+        uint256 amount1,
+        uint8 decimals0,
+        uint8 decimals1,
+        uint256 price0UsdWad,
+        uint256 price1UsdWad
+    ) internal pure returns (uint256) {
+        uint256 value0 = tokenValueUsdWad(amount0, decimals0, price0UsdWad);
+        uint256 value1 = tokenValueUsdWad(amount1, decimals1, price1UsdWad);
+        if (value0 > type(uint256).max - value1) revert ValueOutOfRange();
+        return value0 + value1;
+    }
+
+    function principalAmountsAtPrice(uint160 sqrtPriceX96, int24 tickLower, int24 tickUpper, uint128 liquidity)
+        internal
+        pure
+        returns (uint256 amount0, uint256 amount1)
+    {
+        if (tickLower >= tickUpper) revert InvalidPositionRange();
+        uint160 sqrtPriceLowerX96 = TickMath.getSqrtPriceAtTick(tickLower);
+        uint160 sqrtPriceUpperX96 = TickMath.getSqrtPriceAtTick(tickUpper);
+        if (sqrtPriceX96 <= sqrtPriceLowerX96) {
+            amount0 = SqrtPriceMath.getAmount0Delta(sqrtPriceLowerX96, sqrtPriceUpperX96, liquidity, false);
+        } else if (sqrtPriceX96 < sqrtPriceUpperX96) {
+            amount0 = SqrtPriceMath.getAmount0Delta(sqrtPriceX96, sqrtPriceUpperX96, liquidity, false);
+            amount1 = SqrtPriceMath.getAmount1Delta(sqrtPriceLowerX96, sqrtPriceX96, liquidity, false);
+        } else {
+            amount1 = SqrtPriceMath.getAmount1Delta(sqrtPriceLowerX96, sqrtPriceUpperX96, liquidity, false);
+        }
+    }
+
+    function feeAmountsFromGrowth(
+        uint128 liquidity,
+        uint256 growth0StartX128,
+        uint256 growth1StartX128,
+        uint256 growth0EndX128,
+        uint256 growth1EndX128
+    ) internal pure returns (uint256 amount0, uint256 amount1) {
+        uint256 growth0DeltaX128;
+        uint256 growth1DeltaX128;
+        unchecked {
+            growth0DeltaX128 = growth0EndX128 - growth0StartX128;
+            growth1DeltaX128 = growth1EndX128 - growth1StartX128;
+        }
+
+        amount0 = FullMath.mulDiv(uint256(liquidity), growth0DeltaX128, Q128);
+        amount1 = FullMath.mulDiv(uint256(liquidity), growth1DeltaX128, Q128);
+    }
+
+    function relativeAlphaUsdWad(
+        uint256 curatorStartUsdWad,
+        uint256 curatorEndUsdWad,
+        uint256 twinStartUsdWad,
+        uint256 twinEndUsdWad
+    ) internal pure returns (int256) {
+        int256 curatorDelta = _signedDifference(curatorEndUsdWad, curatorStartUsdWad);
+        int256 twinDelta = _signedDifference(twinEndUsdWad, twinStartUsdWad);
+
+        if (
+            (twinDelta > 0 && curatorDelta < type(int256).min + twinDelta)
+                || (twinDelta < 0 && curatorDelta > type(int256).max + twinDelta)
+        ) revert ValueOutOfRange();
+        return curatorDelta - twinDelta;
+    }
+
+    function _signedDifference(uint256 endValue, uint256 startValue) private pure returns (int256) {
+        if (endValue >= startValue) {
+            uint256 increase = endValue - startValue;
+            if (increase > uint256(type(int256).max)) revert ValueOutOfRange();
+            return int256(increase);
+        }
+
+        uint256 decrease = startValue - endValue;
+        if (decrease > uint256(type(int256).max)) revert ValueOutOfRange();
+        return -int256(decrease);
+    }
+}
