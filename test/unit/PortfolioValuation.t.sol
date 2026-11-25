@@ -22,6 +22,24 @@ contract PortfolioValuationHarness {
     {
         return PortfolioValuation.tokenValueUsdWad(amountRaw, tokenDecimals, priceUsdWad);
     }
+
+    function calculateHwmAndFee(int256 cumAlpha, int256 hwm, int256 epochAlpha, uint16 feeBps)
+        external
+        pure
+        returns (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad)
+    {
+        return PortfolioValuation.calculateHwmAndFee(cumAlpha, hwm, epochAlpha, feeBps);
+    }
+
+    function feeAmountsInKind(
+        uint256 feeUsdWad,
+        uint256 price0UsdWad,
+        uint256 price1UsdWad,
+        uint8 decimals0,
+        uint8 decimals1
+    ) external pure returns (uint256 feeAmount0, uint256 feeAmount1) {
+        return PortfolioValuation.feeAmountsInKind(feeUsdWad, price0UsdWad, price1UsdWad, decimals0, decimals1);
+    }
 }
 
 contract PortfolioValuationTest is Test {
@@ -85,5 +103,137 @@ contract PortfolioValuationTest is Test {
     function testRejectsUnsupportedTokenDecimals() public {
         vm.expectRevert(PortfolioValuation.InvalidDecimals.selector);
         harness.tokenValueUsdWad(1, 37, WAD);
+    }
+
+    // ── calculateHwmAndFee ────────────────────────────────────────────────────
+
+    function testHwmAndFeePositiveAlphaExceedsHwm() public pure {
+        // cumAlpha=0, hwm=0, epochAlpha=+1000 WAD, feeBps=1000 (10%)
+        (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad) =
+            PortfolioValuation.calculateHwmAndFee(0, 0, 1000e18, 1000);
+        assertEq(newCumAlpha, 1000e18);
+        assertEq(newHwm, 1000e18);
+        assertEq(feeUsdWad, 100e18); // 10% of 1000 WAD
+    }
+
+    function testHwmAndFeeNegativeAlphaYieldsZeroFee() public pure {
+        // Loss: cumAlpha goes negative; HWM stays at 0, no fee
+        (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad) =
+            PortfolioValuation.calculateHwmAndFee(0, 0, -600e18, 1000);
+        assertEq(newCumAlpha, -600e18);
+        assertEq(newHwm, 0); // HWM never decreases
+        assertEq(feeUsdWad, 0);
+    }
+
+    function testHwmAndFeeRecoveryBelowPriorPeakYieldsZeroFee() public pure {
+        // E1: peak at 1000 WAD; E2: loss to 400 WAD; E3: partial recovery to 800 WAD (still below HWM)
+        (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad) =
+            PortfolioValuation.calculateHwmAndFee(400e18, 1000e18, 400e18, 1000);
+        assertEq(newCumAlpha, 800e18);
+        assertEq(newHwm, 1000e18); // HWM unchanged
+        assertEq(feeUsdWad, 0);
+    }
+
+    function testHwmAndFeeRecoveryAbovePriorPeakChargesOnlyMargin() public pure {
+        // cumAlpha=800, hwm=1000, epochAlpha=+500 → newCumAlpha=1300
+        // feeBase = 1300-1000 = 300; fee = 10% * 300 = 30 WAD
+        (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad) =
+            PortfolioValuation.calculateHwmAndFee(800e18, 1000e18, 500e18, 1000);
+        assertEq(newCumAlpha, 1300e18);
+        assertEq(newHwm, 1300e18);
+        assertEq(feeUsdWad, 30e18);
+    }
+
+    function testHwmAndFeeZeroFeeBps() public pure {
+        // 0 bps → always zero fee regardless of alpha
+        (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad) = PortfolioValuation.calculateHwmAndFee(0, 0, 1000e18, 0);
+        assertEq(newCumAlpha, 1000e18);
+        assertEq(newHwm, 1000e18);
+        assertEq(feeUsdWad, 0);
+    }
+
+    function testHwmAndFeeMaxFeeBps() public pure {
+        // 10_000 bps = 100% — full feeBase returned
+        (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad) =
+            PortfolioValuation.calculateHwmAndFee(0, 0, 500e18, 10_000);
+        assertEq(newCumAlpha, 500e18);
+        assertEq(newHwm, 500e18);
+        assertEq(feeUsdWad, 500e18);
+    }
+
+    function testHwmAndFeeExactBoundaryAlpha() public pure {
+        // newCumAlpha == hwm: NOT strictly greater, so zero fee and HWM unchanged
+        (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad) =
+            PortfolioValuation.calculateHwmAndFee(1000e18, 1000e18, 0, 1000);
+        assertEq(newCumAlpha, 1000e18);
+        assertEq(newHwm, 1000e18);
+        assertEq(feeUsdWad, 0);
+    }
+
+    function testHwmAndFeeOverflowProtectionPositive() public {
+        // Adding 2 WAD to near-max should revert
+        int256 nearMax = type(int256).max - 1e18;
+        vm.expectRevert(PortfolioValuation.ValueOutOfRange.selector);
+        harness.calculateHwmAndFee(nearMax, nearMax, 2e18, 1000);
+    }
+
+    function testHwmAndFeeOverflowProtectionNegative() public {
+        // Subtracting 2 WAD from near-min should revert
+        int256 nearMin = type(int256).min + 1e18;
+        vm.expectRevert(PortfolioValuation.ValueOutOfRange.selector);
+        harness.calculateHwmAndFee(nearMin, 0, -2e18, 1000);
+    }
+
+    // ── feeAmountsInKind ─────────────────────────────────────────────────────
+
+    function testFeeAmountsInKindEqualPriceAndDecimals() public pure {
+        // 100 WAD fee, both tokens at 1 USD each with 18 decimals → 50e18 each
+        (uint256 amt0, uint256 amt1) = PortfolioValuation.feeAmountsInKind(100e18, 1e18, 1e18, 18, 18);
+        assertEq(amt0, 50e18);
+        assertEq(amt1, 50e18);
+    }
+
+    function testFeeAmountsInKindUSDCAndETH() public pure {
+        // 100 USD fee: token0=USDC (6 dec, $1), token1=ETH (18 dec, $2000)
+        // half0 = 50 USD → 50e6 USDC; half1 = 50 USD → 25e15 ETH
+        uint256 price0 = 1e18; // $1 per USDC
+        uint256 price1 = 2000e18; // $2000 per ETH
+        (uint256 amt0, uint256 amt1) = PortfolioValuation.feeAmountsInKind(100e18, price0, price1, 6, 18);
+        assertEq(amt0, 50e6); // 50 USDC
+        assertEq(amt1, 25e15); // 0.025 ETH
+    }
+
+    function testFeeAmountsInKindZeroFeeYieldsZero() public pure {
+        (uint256 amt0, uint256 amt1) = PortfolioValuation.feeAmountsInKind(0, 1e18, 1e18, 18, 18);
+        assertEq(amt0, 0);
+        assertEq(amt1, 0);
+    }
+
+    function testFeeAmountsInKindRoundsDown() public pure {
+        // 1 wei USD fee: half0 = 0 (rounds down), half1 = 1 → amt0 = 0, amt1 = 1 (mulDiv exact)
+        // Demonstrates conservative split: token0 loses the rounding remainder
+        (uint256 amt0, uint256 amt1) = PortfolioValuation.feeAmountsInKind(1, 1e18, 1e18, 18, 18);
+        assertEq(amt0, 0); // half0=0 → 0 tokens
+        assertEq(amt1, 1); // half1=1 wei USD → 1 wei token1 at $1/token price
+    }
+
+    function testFeeAmountsInKindRejectsZeroPrice0() public {
+        vm.expectRevert(PortfolioValuation.ValueOutOfRange.selector);
+        harness.feeAmountsInKind(100e18, 0, 1e18, 18, 18);
+    }
+
+    function testFeeAmountsInKindRejectsZeroPrice1() public {
+        vm.expectRevert(PortfolioValuation.ValueOutOfRange.selector);
+        harness.feeAmountsInKind(100e18, 1e18, 0, 18, 18);
+    }
+
+    function testFeeAmountsInKindRejectsInvalidDecimals0() public {
+        vm.expectRevert(PortfolioValuation.InvalidDecimals.selector);
+        harness.feeAmountsInKind(100e18, 1e18, 1e18, 37, 18);
+    }
+
+    function testFeeAmountsInKindRejectsInvalidDecimals1() public {
+        vm.expectRevert(PortfolioValuation.InvalidDecimals.selector);
+        harness.feeAmountsInKind(100e18, 1e18, 1e18, 18, 37);
     }
 }

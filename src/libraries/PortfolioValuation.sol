@@ -89,6 +89,60 @@ library PortfolioValuation {
         return curatorDelta - twinDelta;
     }
 
+    /// @notice Computes new cumulative alpha, new HWM, and performance fee for a settled epoch.
+    /// @param cumAlpha Prior cumulative alpha (signed WAD). Tracks all historical outperformance.
+    /// @param hwm Prior high-water mark (signed WAD). Never decreases; initialized to 0.
+    /// @param epochAlpha This epoch's relative alpha (signed WAD). May be negative.
+    /// @param feeBps Performance fee in basis points (0–10_000).
+    /// @return newCumAlpha Updated cumulative alpha.
+    /// @return newHwm Updated high-water mark (never decreases).
+    /// @return feeUsdWad Performance fee in USD WAD (zero when below or at prior HWM).
+    function calculateHwmAndFee(int256 cumAlpha, int256 hwm, int256 epochAlpha, uint16 feeBps)
+        internal
+        pure
+        returns (int256 newCumAlpha, int256 newHwm, uint256 feeUsdWad)
+    {
+        // Overflow-safe cumAlpha + epochAlpha
+        if (epochAlpha > 0 && cumAlpha > type(int256).max - epochAlpha) revert ValueOutOfRange();
+        if (epochAlpha < 0 && cumAlpha < type(int256).min - epochAlpha) revert ValueOutOfRange();
+        newCumAlpha = cumAlpha + epochAlpha;
+
+        // feeBase = max(newCumAlpha - hwm, 0); fee only when new high-water mark is set
+        if (newCumAlpha > hwm) {
+            // safe: difference is strictly positive and fits uint256 since int256 range < uint256 range
+            uint256 feeBase = uint256(newCumAlpha - hwm);
+            feeUsdWad = FullMath.mulDiv(feeBase, uint256(feeBps), 10_000);
+        }
+
+        // HWM never decreases
+        newHwm = newCumAlpha > hwm ? newCumAlpha : hwm;
+    }
+
+    /// @notice Splits a USD WAD performance fee into raw token0 and token1 amounts (50/50 by value).
+    /// @dev Both conversions round down (conservative — curator never overpaid).
+    /// @param feeUsdWad Total performance fee in USD WAD.
+    /// @param price0UsdWad Oracle price of token0 in USD WAD. Must be non-zero.
+    /// @param price1UsdWad Oracle price of token1 in USD WAD. Must be non-zero.
+    /// @param decimals0 Token0 decimals. Must be <= MAX_TOKEN_DECIMALS.
+    /// @param decimals1 Token1 decimals. Must be <= MAX_TOKEN_DECIMALS.
+    /// @return feeAmount0 Raw token0 units to pay as fee.
+    /// @return feeAmount1 Raw token1 units to pay as fee.
+    function feeAmountsInKind(
+        uint256 feeUsdWad,
+        uint256 price0UsdWad,
+        uint256 price1UsdWad,
+        uint8 decimals0,
+        uint8 decimals1
+    ) internal pure returns (uint256 feeAmount0, uint256 feeAmount1) {
+        if (decimals0 > MAX_TOKEN_DECIMALS || decimals1 > MAX_TOKEN_DECIMALS) revert InvalidDecimals();
+        if (price0UsdWad == 0 || price1UsdWad == 0) revert ValueOutOfRange();
+        uint256 half0Usd = feeUsdWad / 2; // round down
+        uint256 half1Usd = feeUsdWad - half0Usd; // remainder goes to token1
+        // amount = valueUsd * 10^decimals / priceUsdWad (FullMath.mulDiv rounds down)
+        feeAmount0 = FullMath.mulDiv(half0Usd, 10 ** uint256(decimals0), price0UsdWad);
+        feeAmount1 = FullMath.mulDiv(half1Usd, 10 ** uint256(decimals1), price1UsdWad);
+    }
+
     function _signedDifference(uint256 endValue, uint256 startValue) private pure returns (int256) {
         if (endValue >= startValue) {
             uint256 increase = endValue - startValue;
