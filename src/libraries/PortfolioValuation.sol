@@ -143,6 +143,36 @@ library PortfolioValuation {
         feeAmount1 = FullMath.mulDiv(half1Usd, 10 ** uint256(decimals1), price1UsdWad);
     }
 
+    /// @notice Computes raw bondToken slash amount and its actual USD value for a settled epoch.
+    /// @dev Rounds down conservatively so slashing never exceeds shortfall, per-epoch cap, or remaining bond.
+    /// @param epochAlpha Signed relative alpha (USD WAD). Only negative alpha triggers a slash.
+    /// @param bond Remaining curator bond in raw bondToken units.
+    /// @param maxSlashBpsPerEpoch Per-epoch slash cap in basis points (0–10_000).
+    /// @param bondPriceUsdWad Oracle price of bondToken in USD WAD. Must be non-zero when epochAlpha < 0.
+    /// @param bondTokenDecimals Bond token decimals. Must be <= MAX_TOKEN_DECIMALS.
+    /// @return slashAmount Raw bondToken units to slash.
+    /// @return slashUsdWad Actual USD WAD value of slashAmount.
+    function calculateSlash(
+        int256 epochAlpha,
+        uint256 bond,
+        uint16 maxSlashBpsPerEpoch,
+        uint256 bondPriceUsdWad,
+        uint8 bondTokenDecimals
+    ) internal pure returns (uint256 slashAmount, uint256 slashUsdWad) {
+        if (bondTokenDecimals > MAX_TOKEN_DECIMALS) revert InvalidDecimals();
+        if (epochAlpha >= 0 || bond == 0 || maxSlashBpsPerEpoch == 0) return (0, 0);
+        if (bondPriceUsdWad == 0) revert ValueOutOfRange();
+
+        uint256 shortfallUsdWad = epochAlpha == type(int256).min ? uint256(type(int256).max) + 1 : uint256(-epochAlpha);
+        uint256 scale = 10 ** uint256(bondTokenDecimals);
+        uint256 shortfallTokens = FullMath.mulDiv(shortfallUsdWad, scale, bondPriceUsdWad);
+        uint256 epochCapTokens = FullMath.mulDiv(bond, uint256(maxSlashBpsPerEpoch), 10_000);
+
+        slashAmount = shortfallTokens < epochCapTokens ? shortfallTokens : epochCapTokens;
+        if (slashAmount > bond) slashAmount = bond;
+        slashUsdWad = FullMath.mulDiv(slashAmount, bondPriceUsdWad, scale);
+    }
+
     function _signedDifference(uint256 endValue, uint256 startValue) private pure returns (int256) {
         if (endValue >= startValue) {
             uint256 increase = endValue - startValue;

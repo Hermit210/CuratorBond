@@ -13,6 +13,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
 
 import {Curator, Mandate} from "./interfaces/ICuratorBond.sol";
 import {ICuratorVault} from "./interfaces/ICuratorVault.sol";
+import {PortfolioValuation} from "./libraries/PortfolioValuation.sol";
 
 contract CuratorBondHook is BaseHook, ReentrancyGuard {
     using SafeERC20 for IERC20;
@@ -28,10 +29,33 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
     error InvalidVault();
     error InvalidConfiguration();
     error InsufficientBondReceived();
+    error EpochNotExpired();
+    error EpochAlreadySettled();
+    error EpochStateMismatch();
 
     event CuratorRegistered(address indexed curator, address indexed vault, uint256 bond);
     event BondToppedUp(address indexed curator, uint256 amount);
     event RebalanceRecorded(address indexed vault, uint24 count);
+    event EpochAlphaRecorded(
+        address indexed curator,
+        address indexed vault,
+        PoolId indexed poolId,
+        uint64 epochStart,
+        int256 epochAlpha,
+        int256 newCumAlpha,
+        int256 newHwm,
+        uint256 feeUsdWad
+    );
+    event BondSlashed(
+        address indexed curator,
+        address indexed vault,
+        PoolId indexed poolId,
+        uint64 epochStart,
+        uint256 slashAmount,
+        uint256 slashUsdWad,
+        uint256 remainingBond,
+        bool frozen
+    );
 
     IERC20 public immutable bondToken;
     uint256 public immutable baseBond;
@@ -45,6 +69,7 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
     mapping(address => mapping(PoolId => address)) public vaultCuratorByPool;
     mapping(address => mapping(PoolId => mapping(bytes32 => uint64))) private pendingRemovalEpoch;
     mapping(address => mapping(PoolId => mapping(bytes32 => uint24))) private pendingRemovalCount;
+    mapping(address => mapping(PoolId => mapping(uint64 => bool))) public epochAlphaRecorded;
 
     constructor(
         IPoolManager poolManager_,
@@ -144,6 +169,77 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         emit BondToppedUp(msg.sender, amount);
     }
 
+    /// @notice Records settled epoch alpha from the registered vault, updates cumulative alpha and HWM,
+    ///         and slashes the curator bond if epoch alpha is negative.
+    /// @param poolId Pool identifier for the vault/curator pair.
+    /// @param epochStart Start timestamp of the settled epoch.
+    /// @param epochAlpha Signed relative alpha (USD WAD) for the settled epoch.
+    /// @param bondPriceUsdWad Oracle price of bondToken in USD WAD.
+    /// @param bondTokenDecimals Decimals of bondToken.
+    /// @return feeUsdWad Eligible performance fee in USD WAD (zero when not above prior HWM).
+    /// @return newCumAlpha Updated cumulative alpha (signed USD WAD).
+    /// @return newHwm Updated high-water mark (signed USD WAD).
+    /// @return slashAmount Actual raw bondToken amount transferred to the vault.
+    /// @return slashUsdWad Actual USD WAD value of slashAmount.
+    function recordEpochAlpha(
+        PoolId poolId,
+        uint64 epochStart,
+        int256 epochAlpha,
+        uint256 bondPriceUsdWad,
+        uint8 bondTokenDecimals
+    )
+        external
+        nonReentrant
+        returns (uint256 feeUsdWad, int256 newCumAlpha, int256 newHwm, uint256 slashAmount, uint256 slashUsdWad)
+    {
+        if (!registeredVault[msg.sender]) revert VaultNotRegistered();
+        address curator = vaultToCurator[msg.sender];
+        if (curator == address(0) || vaultCuratorByPool[msg.sender][poolId] != curator) {
+            revert VaultNotRegistered();
+        }
+
+        Curator storage curatorState = curators[curator];
+        if (epochStart != curatorState.epochStart) revert EpochStateMismatch();
+        if (block.timestamp < uint256(epochStart) + epochLength) revert EpochNotExpired();
+        if (epochAlphaRecorded[msg.sender][poolId][epochStart]) revert EpochAlreadySettled();
+
+        epochAlphaRecorded[msg.sender][poolId][epochStart] = true;
+
+        (newCumAlpha, newHwm, feeUsdWad) = PortfolioValuation.calculateHwmAndFee(
+            curatorState.cumAlpha, curatorState.hwm, epochAlpha, curatorState.mandate.feeBps
+        );
+        curatorState.cumAlpha = newCumAlpha;
+        curatorState.hwm = newHwm;
+
+        (slashAmount, slashUsdWad) = PortfolioValuation.calculateSlash(
+            epochAlpha, curatorState.bond, curatorState.mandate.maxSlashBpsPerEpoch, bondPriceUsdWad, bondTokenDecimals
+        );
+
+        if (slashAmount != 0) {
+            curatorState.bond -= slashAmount;
+            if (curatorState.bond < _requiredBond(curatorState.mandate)) {
+                curatorState.frozen = true;
+            }
+            uint256 balanceBefore = bondToken.balanceOf(address(this));
+            bondToken.safeTransfer(msg.sender, slashAmount);
+            uint256 balanceAfter = bondToken.balanceOf(address(this));
+            if (balanceBefore - balanceAfter != slashAmount) revert InsufficientBondReceived();
+
+            emit BondSlashed(
+                curator,
+                msg.sender,
+                poolId,
+                epochStart,
+                slashAmount,
+                slashUsdWad,
+                curatorState.bond,
+                curatorState.frozen
+            );
+        }
+
+        emit EpochAlphaRecorded(curator, msg.sender, poolId, epochStart, epochAlpha, newCumAlpha, newHwm, feeUsdWad);
+    }
+
     function _beforeAddLiquidity(
         address sender,
         PoolKey calldata key,
@@ -217,7 +313,7 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         if (!registeredVault[vault]) revert VaultNotRegistered();
         curator = vaultToCurator[vault];
         if (vaultCuratorByPool[vault][poolId] != curator) revert VaultNotRegistered();
-        if (curators[curator].frozen) revert CuratorFrozen();
+        if (advanceEpoch && curators[curator].frozen) revert CuratorFrozen();
 
         Curator storage curatorState = curators[curator];
         if (advanceEpoch && block.timestamp >= uint256(curatorState.epochStart) + epochLength) {

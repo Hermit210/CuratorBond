@@ -554,6 +554,236 @@ contract CuratorBondHookTest is BaseTest {
         deployCodeTo("CuratorBondHook.sol:CuratorBondHook", constructorArgs, flags);
     }
 
+    function testRecordEpochAlphaUpdatesCumAlphaAndHwm() public {
+        Mandate memory mandate = validMandate(); // feeBps = 100 (1%)
+        bondToken.approve(address(hook), hook.requiredBond(mandate));
+        hook.register(address(vault), poolId, mandate);
+
+        (,,,,, uint64 epochStart,) = hook.curators(address(this));
+        vm.warp(uint256(epochStart) + hook.epochLength());
+
+        vm.prank(address(vault));
+        (uint256 feeUsdWad, int256 newCumAlpha, int256 newHwm, uint256 slashAmount, uint256 slashUsdWad) =
+            hook.recordEpochAlpha(poolId, epochStart, 1_000e18, 1e18, 18);
+
+        assertEq(feeUsdWad, 10e18);
+        assertEq(newCumAlpha, 1_000e18);
+        assertEq(newHwm, 1_000e18);
+        assertEq(slashAmount, 0);
+        assertEq(slashUsdWad, 0);
+
+        (,, int256 storedCumAlpha, int256 storedHwm,,,) = hook.curators(address(this));
+        assertEq(storedCumAlpha, 1_000e18);
+        assertEq(storedHwm, 1_000e18);
+        assertTrue(hook.epochAlphaRecorded(address(vault), poolId, epochStart));
+    }
+
+    function testRecordEpochAlphaRejectsUnauthorizedCallers() public {
+        Mandate memory mandate = validMandate();
+        bondToken.approve(address(hook), hook.requiredBond(mandate));
+        hook.register(address(vault), poolId, mandate);
+
+        (,,,,, uint64 epochStart,) = hook.curators(address(this));
+        vm.warp(uint256(epochStart) + hook.epochLength());
+
+        // Curator itself cannot call recordEpochAlpha; only registered vault
+        vm.expectRevert(CuratorBondHook.VaultNotRegistered.selector);
+        hook.recordEpochAlpha(poolId, epochStart, 500e18, 1e18, 18);
+
+        // Arbitrary external caller cannot trigger a slash and receive bond tokens
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(CuratorBondHook.VaultNotRegistered.selector);
+        hook.recordEpochAlpha(poolId, epochStart, -500e18, 1e18, 18);
+
+        // Registered vault for wrong poolId reverts
+        PoolId wrongPoolId = PoolId.wrap(bytes32(uint256(999)));
+        vm.prank(address(vault));
+        vm.expectRevert(CuratorBondHook.VaultNotRegistered.selector);
+        hook.recordEpochAlpha(wrongPoolId, epochStart, 500e18, 1e18, 18);
+    }
+
+    function testRecordEpochAlphaRejectsBeforeExpiryAndWrongEpochStart() public {
+        Mandate memory mandate = validMandate();
+        bondToken.approve(address(hook), hook.requiredBond(mandate));
+        hook.register(address(vault), poolId, mandate);
+
+        (,,,,, uint64 epochStart,) = hook.curators(address(this));
+
+        vm.prank(address(vault));
+        vm.expectRevert(CuratorBondHook.EpochNotExpired.selector);
+        hook.recordEpochAlpha(poolId, epochStart, 500e18, 1e18, 18);
+
+        vm.warp(uint256(epochStart) + hook.epochLength());
+        vm.prank(address(vault));
+        vm.expectRevert(CuratorBondHook.EpochStateMismatch.selector);
+        hook.recordEpochAlpha(poolId, epochStart + 1, 500e18, 1e18, 18);
+    }
+
+    function testRecordEpochAlphaRejectsRepeatedSettlement() public {
+        Mandate memory mandate = validMandate();
+        bondToken.approve(address(hook), hook.requiredBond(mandate));
+        hook.register(address(vault), poolId, mandate);
+
+        (,,,,, uint64 epochStart,) = hook.curators(address(this));
+        vm.warp(uint256(epochStart) + hook.epochLength());
+
+        vm.prank(address(vault));
+        hook.recordEpochAlpha(poolId, epochStart, 500e18, 1e18, 18);
+
+        vm.prank(address(vault));
+        vm.expectRevert(CuratorBondHook.EpochAlreadySettled.selector);
+        hook.recordEpochAlpha(poolId, epochStart, 500e18, 1e18, 18);
+    }
+
+    function testRecordEpochAlphaTracksLossesRecoveryAndHwmAcrossEpochs() public {
+        Mandate memory mandate = validMandate(); // feeBps = 100 (1%)
+        bondToken.approve(address(hook), hook.requiredBond(mandate));
+
+        PoolKey memory key =
+            PoolKey(Currency.wrap(address(0x11)), Currency.wrap(address(0x22)), 3000, 60, IHooks(address(hook)));
+        PoolId keyPoolId = key.toId();
+        hook.register(address(vault), keyPoolId, mandate);
+
+        ModifyLiquidityParams memory addParams =
+            ModifyLiquidityParams({tickLower: -300, tickUpper: 300, liquidityDelta: 1, salt: 0});
+
+        uint64 prevEpoch;
+        // Epoch 1: +1000 alpha -> fee = 10, cumAlpha = 1000, hwm = 1000
+        {
+            (,,,,, uint64 epoch1,) = hook.curators(address(this));
+            prevEpoch = epoch1;
+            vm.warp(uint256(epoch1) + hook.epochLength());
+            vm.prank(address(vault));
+            (uint256 fee1, int256 cum1, int256 hwm1,,) = hook.recordEpochAlpha(keyPoolId, epoch1, 1_000e18, 1e18, 18);
+            assertEq(fee1, 10e18);
+            assertEq(cum1, 1_000e18);
+            assertEq(hwm1, 1_000e18);
+        }
+
+        // Advance to Epoch 2 via addLiquidity
+        {
+            vm.prank(address(poolManager));
+            hook.beforeAddLiquidity(address(vault), key, addParams, "");
+            (,,,,, uint64 epoch2,) = hook.curators(address(this));
+            assertGt(epoch2, prevEpoch);
+
+            // Epoch 2: -600 alpha -> fee = 0, cumAlpha = 400, hwm stays 1000
+            vm.warp(uint256(epoch2) + hook.epochLength());
+            vm.prank(address(vault));
+            (uint256 fee2, int256 cum2, int256 hwm2, uint256 slash2, uint256 slashUsd2) =
+                hook.recordEpochAlpha(keyPoolId, epoch2, -600e18, 1e18, 18);
+            assertEq(fee2, 0);
+            assertEq(cum2, 400e18);
+            assertEq(hwm2, 1_000e18);
+            assertEq(slash2, 600e18);
+            assertEq(slashUsd2, 600e18);
+
+            // Top up slashed bond so curator is unfrozen for Epoch 3 liquidity operations
+            bondToken.approve(address(hook), slash2);
+            hook.topUpBond(slash2);
+        }
+
+        // Advance to Epoch 3
+        {
+            vm.prank(address(poolManager));
+            hook.beforeAddLiquidity(address(vault), key, addParams, "");
+            (,,,,, uint64 epoch3,) = hook.curators(address(this));
+
+            // Epoch 3: +400 alpha -> partial recovery to 800 (below HWM 1000) -> fee = 0
+            vm.warp(uint256(epoch3) + hook.epochLength());
+            vm.prank(address(vault));
+            (uint256 fee3, int256 cum3, int256 hwm3,,) = hook.recordEpochAlpha(keyPoolId, epoch3, 400e18, 1e18, 18);
+            assertEq(fee3, 0);
+            assertEq(cum3, 800e18);
+            assertEq(hwm3, 1_000e18);
+        }
+
+        // Advance to Epoch 4
+        {
+            vm.prank(address(poolManager));
+            hook.beforeAddLiquidity(address(vault), key, addParams, "");
+            (,,,,, uint64 epoch4,) = hook.curators(address(this));
+
+            // Epoch 4: +500 alpha -> cumAlpha = 1300 (300 above prior HWM 1000) -> fee = 1% of 300 = 3
+            vm.warp(uint256(epoch4) + hook.epochLength());
+            vm.prank(address(vault));
+            (uint256 fee4, int256 cum4, int256 hwm4,,) = hook.recordEpochAlpha(keyPoolId, epoch4, 500e18, 1e18, 18);
+            assertEq(fee4, 3e18);
+            assertEq(cum4, 1_300e18);
+            assertEq(hwm4, 1_300e18);
+        }
+    }
+
+    function testRecordEpochAlphaZeroFeeBpsAndZeroAlpha() public {
+        Mandate memory mandate = validMandate();
+        mandate.feeBps = 0;
+        bondToken.approve(address(hook), hook.requiredBond(mandate));
+        hook.register(address(vault), poolId, mandate);
+
+        (,,,,, uint64 epochStart,) = hook.curators(address(this));
+        vm.warp(uint256(epochStart) + hook.epochLength());
+
+        vm.prank(address(vault));
+        (uint256 feeUsdWad, int256 newCumAlpha, int256 newHwm, uint256 slashAmount, uint256 slashUsdWad) =
+            hook.recordEpochAlpha(poolId, epochStart, 0, 1e18, 18);
+        assertEq(feeUsdWad, 0);
+        assertEq(newCumAlpha, 0);
+        assertEq(newHwm, 0);
+        assertEq(slashAmount, 0);
+        assertEq(slashUsdWad, 0);
+    }
+
+    function testRecordEpochAlphaSlashesCapsFreezesAndUnfreezesOnTopUp() public {
+        Mandate memory mandate = validMandate(); // required = 6100 ether, maxSlashBpsPerEpoch = 1000 (10%)
+        uint256 required = hook.requiredBond(mandate);
+        bondToken.approve(address(hook), required);
+
+        PoolKey memory key =
+            PoolKey(Currency.wrap(address(0x11)), Currency.wrap(address(0x22)), 3000, 60, IHooks(address(hook)));
+        PoolId keyPoolId = key.toId();
+        hook.register(address(vault), keyPoolId, mandate);
+
+        (,,,,, uint64 epochStart,) = hook.curators(address(this));
+        vm.warp(uint256(epochStart) + hook.epochLength());
+
+        uint256 hookBalBefore = bondToken.balanceOf(address(hook));
+        uint256 vaultBalBefore = bondToken.balanceOf(address(vault));
+
+        // Shortfall = 10,000 USD @ $2/BOND = 5,000 BOND; capped at 10% of 6,100 = 610 BOND ($1,220)
+        vm.prank(address(vault));
+        (,,, uint256 slashAmount, uint256 slashUsdWad) =
+            hook.recordEpochAlpha(keyPoolId, epochStart, -10_000e18, 2e18, 18);
+
+        uint256 expectedSlash = 610 ether;
+        assertEq(slashAmount, expectedSlash);
+        assertEq(slashUsdWad, 1_220e18);
+        assertEq(hookBalBefore - bondToken.balanceOf(address(hook)), expectedSlash);
+        assertEq(bondToken.balanceOf(address(vault)) - vaultBalBefore, expectedSlash);
+
+        (, uint256 remainingBond,,,,, bool frozen) = hook.curators(address(this));
+        assertEq(remainingBond, required - expectedSlash);
+        assertTrue(frozen);
+
+        // Frozen curator cannot modify liquidity
+        ModifyLiquidityParams memory addParams =
+            ModifyLiquidityParams({tickLower: -300, tickUpper: 300, liquidityDelta: 1, salt: 0});
+        vm.prank(address(poolManager));
+        vm.expectRevert(CuratorBondHook.CuratorFrozen.selector);
+        hook.beforeAddLiquidity(address(vault), key, addParams, "");
+
+        // Partial top-up leaves curator frozen
+        bondToken.approve(address(hook), expectedSlash);
+        hook.topUpBond(expectedSlash - 1);
+        (,,,,,, bool stillFrozen) = hook.curators(address(this));
+        assertTrue(stillFrozen);
+
+        // Restoring full required bond unfreezes curator
+        hook.topUpBond(1);
+        (, uint256 restoredBond,,,,, bool unfrozen) = hook.curators(address(this));
+        assertEq(restoredBond, required);
+        assertFalse(unfrozen);
+    }
+
     function _deployHook(IERC20 token, uint16 namespace, uint256 baseBond, uint256 bondPerRiskUnit)
         internal
         returns (CuratorBondHook deployedHook)
