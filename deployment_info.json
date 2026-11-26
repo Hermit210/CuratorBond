@@ -1,0 +1,23 @@
+{
+  "rpc_url": "http://127.0.0.1:8545",
+  "timestamp": "2026-11-26T20:32:09.5718478+05:30",
+  "deployer": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+  "chain_id": 31337,
+  "artifacts": {
+    "vault": {
+      "name": "CuratorVault",
+      "bytecode_size": "24133 bytes",
+      "file": "out/CuratorVault.sol/CuratorVault.json"
+    },
+    "oracle": {
+      "name": "SettlementOracle",
+      "bytecode_size": "4170 bytes",
+      "file": "out/SettlementOracle.sol/SettlementOracle.json"
+    },
+    "hook": {
+      "name": "CuratorBondHook",
+      "bytecode_size": "10009 bytes",
+      "file": "out/CuratorBondHook.sol/CuratorBondHook.json"
+    }
+  }
+}
