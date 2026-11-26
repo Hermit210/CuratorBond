@@ -35,6 +35,7 @@ contract CuratorBondE2EDemoTest is BaseTest {
     SettlementOracle private oracle;
     MockAggregatorV3 private feed0;
     MockAggregatorV3 private feed1;
+    MockAggregatorV3 private bondFeed;
     MockERC20 private bondToken;
     Currency private currency0;
     Currency private currency1;
@@ -53,10 +54,12 @@ contract CuratorBondE2EDemoTest is BaseTest {
 
         feed0 = new MockAggregatorV3(8);
         feed1 = new MockAggregatorV3(8);
+        bondFeed = new MockAggregatorV3(8);
         feed0.setRound(roundId, INITIAL_FEED_ANSWER, block.timestamp, block.timestamp, roundId);
         feed1.setRound(roundId, INITIAL_FEED_ANSWER, block.timestamp, block.timestamp, roundId);
+        bondFeed.setRound(roundId, INITIAL_FEED_ANSWER, block.timestamp, block.timestamp, roundId);
         oracle = new SettlementOracle(
-            Currency.unwrap(currency0), Currency.unwrap(currency1), Currency.unwrap(currency0), feed0, feed1, feed0
+            Currency.unwrap(currency0), Currency.unwrap(currency1), address(bondToken), feed0, feed1, bondFeed
         );
 
         address flags =
@@ -139,14 +142,18 @@ contract CuratorBondE2EDemoTest is BaseTest {
 
         CuratorVault.EpochSettlement memory s2 = vault.getEpochSettlement(epoch2);
         assertEq(s2.feeUsdWad, 0);
+        assertGt(s2.slashAmount, 0);
+        assertEq(vault.claimableSlashedBond(), s2.slashAmount);
         (,, int256 cum2, int256 hwm2,,,) = hook.curators(curator);
         assertEq(cum2, alpha1 + alpha2);
         assertEq(hwm2, hwm1); // HWM never decreases
 
-        // 6. LP withdraws all -> receives LP assets; any remaining curator fees stay reserved and claimable
+        // 6. LP withdraws all -> receives LP assets; any remaining curator fees and slashed bond stay reserved and claimable
         vault.withdrawAll();
         assertEq(vault.positionLiquidity(), 0);
         assertEq(vault.totalShares(), 0);
+        assertEq(vault.claimSlashedBond(), s2.slashAmount);
+        assertEq(vault.claimableSlashedBond(), 0);
 
         if (vault.claimableFees0() > 0 || vault.claimableFees1() > 0) {
             vm.prank(curator);
@@ -189,5 +196,6 @@ contract CuratorBondE2EDemoTest is BaseTest {
         roundId += 1;
         feed0.setRound(roundId, int256(price0Answer), block.timestamp, block.timestamp, roundId);
         feed1.setRound(roundId, INITIAL_FEED_ANSWER, block.timestamp, block.timestamp, roundId);
+        bondFeed.setRound(roundId, INITIAL_FEED_ANSWER, block.timestamp, block.timestamp, roundId);
     }
 }

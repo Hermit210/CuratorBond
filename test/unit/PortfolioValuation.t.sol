@@ -40,6 +40,18 @@ contract PortfolioValuationHarness {
     ) external pure returns (uint256 feeAmount0, uint256 feeAmount1) {
         return PortfolioValuation.feeAmountsInKind(feeUsdWad, price0UsdWad, price1UsdWad, decimals0, decimals1);
     }
+
+    function calculateSlash(
+        int256 epochAlpha,
+        uint256 bond,
+        uint16 maxSlashBpsPerEpoch,
+        uint256 bondPriceUsdWad,
+        uint8 bondTokenDecimals
+    ) external pure returns (uint256 slashAmount, uint256 slashUsdWad) {
+        return PortfolioValuation.calculateSlash(
+            epochAlpha, bond, maxSlashBpsPerEpoch, bondPriceUsdWad, bondTokenDecimals
+        );
+    }
 }
 
 contract PortfolioValuationTest is Test {
@@ -235,5 +247,51 @@ contract PortfolioValuationTest is Test {
     function testFeeAmountsInKindRejectsInvalidDecimals1() public {
         vm.expectRevert(PortfolioValuation.InvalidDecimals.selector);
         harness.feeAmountsInKind(100e18, 1e18, 1e18, 18, 37);
+    }
+
+    // ── calculateSlash ───────────────────────────────────────────────────────
+
+    function testCalculateSlashPositiveAndZeroAlphaReturnZero() public pure {
+        (uint256 sPos, uint256 uPos) = PortfolioValuation.calculateSlash(100e18, 1_000e18, 1_000, 2e18, 18);
+        (uint256 sZero, uint256 uZero) = PortfolioValuation.calculateSlash(0, 1_000e18, 1_000, 2e18, 18);
+        assertEq(sPos, 0);
+        assertEq(uPos, 0);
+        assertEq(sZero, 0);
+        assertEq(uZero, 0);
+    }
+
+    function testCalculateSlashShortfallAndEpochCapAndDecimals() public pure {
+        // -100 USD shortfall, bond=1000 USDC (6 dec) @ $2/USDC, cap=10% (100 USDC)
+        // shortfallTokens = 100e18 * 1e6 / 2e18 = 50e6 < cap 100e6 -> slash 50e6 ($100)
+        (uint256 slash1, uint256 usd1) = PortfolioValuation.calculateSlash(-100e18, 1_000e6, 1_000, 2e18, 6);
+        assertEq(slash1, 50e6);
+        assertEq(usd1, 100e18);
+
+        // -500 USD shortfall -> shortfallTokens=250e6 > cap=100e6 -> capped at 100e6 ($200)
+        (uint256 slash2, uint256 usd2) = PortfolioValuation.calculateSlash(-500e18, 1_000e6, 1_000, 2e18, 6);
+        assertEq(slash2, 100e6);
+        assertEq(usd2, 200e18);
+    }
+
+    function testCalculateSlashRoundsDownAndHandlesInt256Min() public pure {
+        // -1e18 USD @ $3/token (18 dec) -> 333333333333333333 raw tokens (rounds down)
+        // slashUsdWad = 999999999999999999 (< 1e18)
+        (uint256 slashAmt, uint256 slashUsd) = PortfolioValuation.calculateSlash(-1e18, 100e18, 10_000, 3e18, 18);
+        assertEq(slashAmt, 333333333333333333);
+        assertEq(slashUsd, 999999999999999999);
+
+        // int256.min safe negation, capped by bond=50e18 at 100% cap
+        (uint256 slashMin, uint256 usdMin) =
+            PortfolioValuation.calculateSlash(type(int256).min, 50e18, 10_000, 2e18, 18);
+        assertEq(slashMin, 50e18);
+        assertEq(usdMin, 100e18);
+    }
+
+    function testCalculateSlashRejectsZeroPriceAndInvalidDecimals() public {
+        vm.expectRevert(PortfolioValuation.ValueOutOfRange.selector);
+        harness.calculateSlash(-10e18, 100e18, 1_000, 0, 18);
+
+        vm.expectRevert(PortfolioValuation.InvalidDecimals.selector);
+        harness.calculateSlash(-10e18, 100e18, 1_000, 1e18, 37);
     }
 }

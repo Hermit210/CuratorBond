@@ -40,6 +40,7 @@ contract CuratorVaultTest is BaseTest {
     SettlementOracle private oracle;
     MockAggregatorV3 private feed0;
     MockAggregatorV3 private feed1;
+    MockAggregatorV3 private bondFeed;
     PoolKey private poolKey;
     PoolId private poolId;
     address private curator;
@@ -48,17 +49,19 @@ contract CuratorVaultTest is BaseTest {
         vm.warp(10 days);
         deployArtifactsAndLabel();
         (currency0, currency1) = deployCurrencyPair();
-        feed0 = new MockAggregatorV3(8);
-        feed1 = new MockAggregatorV3(8);
-        feed0.setRound(1, 1e8, block.timestamp, block.timestamp, 1);
-        feed1.setRound(1, 1e8, block.timestamp, block.timestamp, 1);
-        oracle = new SettlementOracle(
-            Currency.unwrap(currency0), Currency.unwrap(currency1), Currency.unwrap(currency0), feed0, feed1, feed0
-        );
-
         curator = address(0xCAFE);
         bondToken = new MockERC20("Bond", "BOND", 18);
         bondToken.mint(curator, 10_000 ether);
+
+        feed0 = new MockAggregatorV3(8);
+        feed1 = new MockAggregatorV3(8);
+        bondFeed = new MockAggregatorV3(8);
+        feed0.setRound(1, 1e8, block.timestamp, block.timestamp, 1);
+        feed1.setRound(1, 1e8, block.timestamp, block.timestamp, 1);
+        bondFeed.setRound(1, 1e8, block.timestamp, block.timestamp, 1);
+        oracle = new SettlementOracle(
+            Currency.unwrap(currency0), Currency.unwrap(currency1), address(bondToken), feed0, feed1, bondFeed
+        );
 
         address hookAddress = address(
             uint160(Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG) ^ (uint160(0x4444) << 144)
@@ -1005,6 +1008,166 @@ contract CuratorVaultTest is BaseTest {
         (,, int256 cumAlpha, int256 hwm,,,) = hook.curators(curator);
         assertEq(cumAlpha, alphaUsdWad);
         assertEq(hwm, 0);
+        assertGt(settlement.slashAmount, 0);
+        assertGt(settlement.slashUsdWad, 0);
+        assertEq(vault.claimableSlashedBond(), settlement.slashAmount);
+        assertEq(bondToken.balanceOf(address(vault)), settlement.slashAmount);
+    }
+
+    function testDepositorCanClaimSlashedBondAndPreventsDoubleClaim() public {
+        _depositPosition(-600, 600, POSITION_LIQUIDITY);
+        uint64 epochStart = vault.currentTwinEpochStart();
+
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(1200, 1800, POSITION_LIQUIDITY);
+        vm.prank(curator);
+        vault.rebalance(1200, 1800, POSITION_LIQUIDITY, amount0Max, amount1Max);
+        _swap(0.002e18, true);
+        _swap(0.002e18, false);
+
+        vm.warp(uint256(epochStart) + hook.epochLength());
+        _syncOracleToPoolPrice();
+        vault.settleEpoch();
+
+        CuratorVault.EpochSettlement memory settlement = vault.getEpochSettlement(epochStart);
+        uint256 slashed = settlement.slashAmount;
+        assertGt(slashed, 0);
+
+        // Non-depositor cannot claim slashed bond
+        vm.prank(curator);
+        vm.expectRevert(CuratorVault.UnauthorizedDepositor.selector);
+        vault.claimSlashedBond();
+
+        uint256 depBalBefore = bondToken.balanceOf(address(this));
+        uint256 claimed = vault.claimSlashedBond();
+        assertEq(claimed, slashed);
+        assertEq(bondToken.balanceOf(address(this)), depBalBefore + slashed);
+        assertEq(vault.claimableSlashedBond(), 0);
+
+        // Double claim reverts
+        vm.expectRevert(CuratorVault.NoClaimableSlashedBond.selector);
+        vault.claimSlashedBond();
+    }
+
+    function testSettleEpochRevertsOnStaleBondFeed() public {
+        _depositPosition(-600, 600, POSITION_LIQUIDITY);
+        uint64 epochStart = vault.currentTwinEpochStart();
+
+        vm.warp(uint256(epochStart) + hook.epochLength());
+        (uint160 sqrtPriceX96,,,) = poolManager.getSlot0(poolId);
+        uint256 price0Answer = oracle.poolPriceToken1PerToken0Wad(sqrtPriceX96) / 1e10;
+        _roundId++;
+        feed0.setRound(_roundId, int256(price0Answer), block.timestamp, block.timestamp, _roundId);
+        feed1.setRound(_roundId, 1e8, block.timestamp, block.timestamp, _roundId);
+        // Keep bondFeed stale (> 1 hours old)
+        bondFeed.setRound(_roundId, 1e8, block.timestamp - 2 hours, block.timestamp - 2 hours, _roundId);
+
+        vm.expectRevert(SettlementOracle.StalePrice.selector);
+        vault.settleEpoch();
+    }
+
+    function testSlashedBondIsIsolatedWhenBondTokenEqualsToken0() public {
+        address isoCurator = address(0xBEEF);
+        MockERC20 token0 = MockERC20(Currency.unwrap(currency0));
+        token0.mint(isoCurator, 10_000 ether);
+
+        SettlementOracle isoOracle = new SettlementOracle(
+            Currency.unwrap(currency0), Currency.unwrap(currency1), Currency.unwrap(currency0), feed0, feed1, feed0
+        );
+        address isoHookAddr = address(
+            uint160(Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG) ^ (uint160(0x7777) << 144)
+        );
+        deployCodeTo(
+            "CuratorBondHook.sol:CuratorBondHook",
+            abi.encode(poolManager, token0, 100 ether, 0.1 ether, uint64(7 days)),
+            isoHookAddr
+        );
+        CuratorBondHook isoHook = CuratorBondHook(isoHookAddr);
+        PoolKey memory isoKey = PoolKey(currency0, currency1, 3000, 60, IHooks(address(isoHook)));
+        PoolId isoPoolId = isoKey.toId();
+        poolManager.initialize(isoKey, Constants.SQRT_PRICE_1_1);
+
+        CuratorVault isoVault = new CuratorVault(poolManager, isoCurator, address(this), isoOracle);
+        vm.prank(isoCurator);
+        token0.approve(address(isoHook), type(uint256).max);
+        vm.prank(isoCurator);
+        isoHook.register(address(isoVault), isoPoolId, _mandate());
+
+        token0.approve(address(isoVault), type(uint256).max);
+        MockERC20(Currency.unwrap(currency1)).approve(address(isoVault), type(uint256).max);
+
+        (uint256 d0, uint256 d1) = _amountsForPosition(-600, 600, POSITION_LIQUIDITY);
+        vm.prank(isoCurator);
+        isoVault.depositAndAddLiquidity(isoKey, -600, 600, POSITION_LIQUIDITY, d0, d1);
+        uint64 epochStart = isoVault.currentTwinEpochStart();
+
+        (uint256 r0, uint256 r1) = _amountsForPosition(1200, 1800, POSITION_LIQUIDITY);
+        vm.prank(isoCurator);
+        isoVault.rebalance(1200, 1800, POSITION_LIQUIDITY, r0, r1);
+
+        swapRouter.swapExactTokensForTokens({
+            amountIn: 0.002e18,
+            amountOutMin: 0,
+            zeroForOne: true,
+            poolKey: isoKey,
+            hookData: Constants.ZERO_BYTES,
+            receiver: address(this),
+            deadline: block.timestamp + 30
+        });
+        swapRouter.swapExactTokensForTokens({
+            amountIn: 0.002e18,
+            amountOutMin: 0,
+            zeroForOne: false,
+            poolKey: isoKey,
+            hookData: Constants.ZERO_BYTES,
+            receiver: address(this),
+            deadline: block.timestamp + 30
+        });
+
+        vm.warp(uint256(epochStart) + isoHook.epochLength());
+        (uint160 sqrtP,,,) = poolManager.getSlot0(isoPoolId);
+        uint256 p0 = isoOracle.poolPriceToken1PerToken0Wad(sqrtP) / 1e10;
+        _roundId++;
+        feed0.setRound(_roundId, int256(p0), block.timestamp, block.timestamp, _roundId);
+        feed1.setRound(_roundId, 1e8, block.timestamp, block.timestamp, _roundId);
+
+        isoVault.settleEpoch();
+        uint256 slashed = isoVault.claimableSlashedBond();
+        assertGt(slashed, 0);
+
+        // withdrawAll() sweeps LP token0/token1 but leaves claimableSlashedBond intact in vault
+        isoVault.withdrawAll();
+        assertEq(token0.balanceOf(address(isoVault)), slashed);
+        assertEq(isoVault.claimableSlashedBond(), slashed);
+
+        uint256 claimed = isoVault.claimSlashedBond();
+        assertEq(claimed, slashed);
+        assertEq(token0.balanceOf(address(isoVault)), 0);
+    }
+
+    function testSettleEpochRollsBackAtomicallyOnFailedBondTransfer() public {
+        _depositPosition(-600, 600, POSITION_LIQUIDITY);
+        uint64 epochStart = vault.currentTwinEpochStart();
+
+        (uint256 amount0Max, uint256 amount1Max) = _amountsForPosition(1200, 1800, POSITION_LIQUIDITY);
+        vm.prank(curator);
+        vault.rebalance(1200, 1800, POSITION_LIQUIDITY, amount0Max, amount1Max);
+        _swap(0.002e18, true);
+        _swap(0.002e18, false);
+
+        vm.warp(uint256(epochStart) + hook.epochLength());
+        _syncOracleToPoolPrice();
+
+        vm.mockCallRevert(
+            address(bondToken),
+            abi.encodeWithSelector(IERC20.transfer.selector, address(vault)),
+            bytes("bond transfer fail")
+        );
+        vm.expectRevert();
+        vault.settleEpoch();
+
+        vm.expectRevert(CuratorVault.EpochSettlementNotFound.selector);
+        vault.getEpochSettlement(epochStart);
+        assertEq(vault.claimableSlashedBond(), 0);
     }
 
     function _depositAndAddLiquidity() private {
@@ -1132,6 +1295,7 @@ contract CuratorVaultTest is BaseTest {
         _roundId++;
         feed0.setRound(_roundId, int256(price0Answer), block.timestamp, block.timestamp, _roundId);
         feed1.setRound(_roundId, 1e8, block.timestamp, block.timestamp, _roundId);
+        bondFeed.setRound(_roundId, 1e8, block.timestamp, block.timestamp, _roundId);
     }
 
     function _hookEpochStart() private view returns (uint64 epochStart) {

@@ -58,6 +58,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
     error EpochSettlementNotFound();
     error VaultClosed();
     error NoClaimableFees();
+    error NoClaimableSlashedBond();
 
     event LiquidityAdded(PoolId indexed poolId, int24 tickLower, int24 tickUpper, uint128 liquidity);
     event PositionRebalanced(PoolId indexed poolId, int24 tickLower, int24 tickUpper, uint128 liquidity);
@@ -78,6 +79,8 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
     );
     event CuratorFeeAccrued(uint64 indexed epochStart, uint256 feeUsdWad, uint256 feeAmount0, uint256 feeAmount1);
     event CuratorFeesClaimed(address indexed curator, uint256 amount0, uint256 amount1);
+    event SlashedBondAccrued(uint64 indexed epochStart, uint256 slashAmount, uint256 slashUsdWad);
+    event SlashedBondClaimed(address indexed depositor, uint256 amount);
 
     IPoolManager public immutable poolManager;
     SettlementOracle public immutable settlementOracle;
@@ -171,6 +174,8 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         uint256 feeUsdWad;
         uint256 feeAmount0;
         uint256 feeAmount1;
+        uint256 slashAmount;
+        uint256 slashUsdWad;
         bool settled;
     }
 
@@ -185,6 +190,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
     uint256 public accruedFeeLiability1;
     uint256 public claimableFees0;
     uint256 public claimableFees1;
+    uint256 public claimableSlashedBond;
     bool private _idleAccountingInitialized;
     bool public vaultClosed;
     uint64 public currentTwinEpochStart;
@@ -408,6 +414,16 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         emit CuratorFeesClaimed(curator, amount0, amount1);
     }
 
+    /// @notice Transfers accrued slashed curator bond tokens to the depositor.
+    function claimSlashedBond() external onlyDepositor nonReentrant returns (uint256 amount) {
+        amount = claimableSlashedBond;
+        if (amount == 0) revert NoClaimableSlashedBond();
+
+        claimableSlashedBond = 0;
+        IERC20(address(CuratorBondHook(address(_poolKey.hooks)).bondToken())).safeTransfer(depositor, amount);
+        emit SlashedBondClaimed(depositor, amount);
+    }
+
     function getTwinPosition(uint64 epochStart) external view returns (TwinPosition memory) {
         return _twinPositions[epochStart];
     }
@@ -455,7 +471,17 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
             end.twinGrossValueUsdWad
         );
 
-        (uint256 feeUsdWad,,) = hook.recordEpochAlpha(positionPoolId, epochStart, alphaUsdWad);
+        address bondTokenAddr = address(hook.bondToken());
+        if (bondTokenAddr != settlementOracle.bondToken()) revert OraclePoolMismatch();
+        (uint256 bondPriceUsdWad,) = settlementOracle.priceUsdWad(bondTokenAddr);
+        (, uint8 bondDecimals,) = settlementOracle.getFeedConfig(bondTokenAddr);
+        uint256 bondBalanceBefore = IERC20(bondTokenAddr).balanceOf(address(this));
+
+        (uint256 feeUsdWad,,, uint256 slashAmount, uint256 slashUsdWad) =
+            hook.recordEpochAlpha(positionPoolId, epochStart, alphaUsdWad, bondPriceUsdWad, bondDecimals);
+        uint256 bondReceived = IERC20(bondTokenAddr).balanceOf(address(this)) - bondBalanceBefore;
+        if (bondReceived != slashAmount) revert InexactTokenTransfer();
+
         (uint256 feeAmount0, uint256 feeAmount1) = PortfolioValuation.feeAmountsInKind(
             feeUsdWad,
             end.price0UsdWad,
@@ -479,7 +505,14 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         settlement.feeUsdWad = feeUsdWad;
         settlement.feeAmount0 = feeAmount0;
         settlement.feeAmount1 = feeAmount1;
+        settlement.slashAmount = bondReceived;
+        settlement.slashUsdWad = slashUsdWad;
         settlement.settled = true;
+
+        if (bondReceived != 0) {
+            claimableSlashedBond += bondReceived;
+            emit SlashedBondAccrued(epochStart, bondReceived, slashUsdWad);
+        }
 
         if (feeAmount0 != 0 || feeAmount1 != 0) {
             accruedFeeLiability0 += feeAmount0;
@@ -702,10 +735,17 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
     }
 
     function _lpIdleBalances() private view returns (uint256 lpIdle0, uint256 lpIdle1) {
-        uint256 balance0 = IERC20(Currency.unwrap(_poolKey.currency0)).balanceOf(address(this));
-        uint256 balance1 = IERC20(Currency.unwrap(_poolKey.currency1)).balanceOf(address(this));
-        lpIdle0 = balance0 > claimableFees0 ? balance0 - claimableFees0 : 0;
-        lpIdle1 = balance1 > claimableFees1 ? balance1 - claimableFees1 : 0;
+        address token0Addr = Currency.unwrap(_poolKey.currency0);
+        address token1Addr = Currency.unwrap(_poolKey.currency1);
+        address bondTokenAddr = address(CuratorBondHook(address(_poolKey.hooks)).bondToken());
+
+        uint256 reserved0 = claimableFees0 + (bondTokenAddr == token0Addr ? claimableSlashedBond : 0);
+        uint256 reserved1 = claimableFees1 + (bondTokenAddr == token1Addr ? claimableSlashedBond : 0);
+
+        uint256 balance0 = IERC20(token0Addr).balanceOf(address(this));
+        uint256 balance1 = IERC20(token1Addr).balanceOf(address(this));
+        lpIdle0 = balance0 > reserved0 ? balance0 - reserved0 : 0;
+        lpIdle1 = balance1 > reserved1 ? balance1 - reserved1 : 0;
     }
 
     function _fundAccruedFees() private {

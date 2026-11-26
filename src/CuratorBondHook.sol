@@ -46,6 +46,16 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         int256 newHwm,
         uint256 feeUsdWad
     );
+    event BondSlashed(
+        address indexed curator,
+        address indexed vault,
+        PoolId indexed poolId,
+        uint64 epochStart,
+        uint256 slashAmount,
+        uint256 slashUsdWad,
+        uint256 remainingBond,
+        bool frozen
+    );
 
     IERC20 public immutable bondToken;
     uint256 public immutable baseBond;
@@ -159,17 +169,28 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         emit BondToppedUp(msg.sender, amount);
     }
 
-    /// @notice Records settled epoch alpha from the registered vault and updates cumulative alpha and HWM.
+    /// @notice Records settled epoch alpha from the registered vault, updates cumulative alpha and HWM,
+    ///         and slashes the curator bond if epoch alpha is negative.
     /// @param poolId Pool identifier for the vault/curator pair.
     /// @param epochStart Start timestamp of the settled epoch.
     /// @param epochAlpha Signed relative alpha (USD WAD) for the settled epoch.
+    /// @param bondPriceUsdWad Oracle price of bondToken in USD WAD.
+    /// @param bondTokenDecimals Decimals of bondToken.
     /// @return feeUsdWad Eligible performance fee in USD WAD (zero when not above prior HWM).
     /// @return newCumAlpha Updated cumulative alpha (signed USD WAD).
     /// @return newHwm Updated high-water mark (signed USD WAD).
-    function recordEpochAlpha(PoolId poolId, uint64 epochStart, int256 epochAlpha)
+    /// @return slashAmount Actual raw bondToken amount transferred to the vault.
+    /// @return slashUsdWad Actual USD WAD value of slashAmount.
+    function recordEpochAlpha(
+        PoolId poolId,
+        uint64 epochStart,
+        int256 epochAlpha,
+        uint256 bondPriceUsdWad,
+        uint8 bondTokenDecimals
+    )
         external
         nonReentrant
-        returns (uint256 feeUsdWad, int256 newCumAlpha, int256 newHwm)
+        returns (uint256 feeUsdWad, int256 newCumAlpha, int256 newHwm, uint256 slashAmount, uint256 slashUsdWad)
     {
         if (!registeredVault[msg.sender]) revert VaultNotRegistered();
         address curator = vaultToCurator[msg.sender];
@@ -189,6 +210,32 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         );
         curatorState.cumAlpha = newCumAlpha;
         curatorState.hwm = newHwm;
+
+        (slashAmount, slashUsdWad) = PortfolioValuation.calculateSlash(
+            epochAlpha, curatorState.bond, curatorState.mandate.maxSlashBpsPerEpoch, bondPriceUsdWad, bondTokenDecimals
+        );
+
+        if (slashAmount != 0) {
+            curatorState.bond -= slashAmount;
+            if (curatorState.bond < _requiredBond(curatorState.mandate)) {
+                curatorState.frozen = true;
+            }
+            uint256 balanceBefore = bondToken.balanceOf(address(this));
+            bondToken.safeTransfer(msg.sender, slashAmount);
+            uint256 balanceAfter = bondToken.balanceOf(address(this));
+            if (balanceBefore - balanceAfter != slashAmount) revert InsufficientBondReceived();
+
+            emit BondSlashed(
+                curator,
+                msg.sender,
+                poolId,
+                epochStart,
+                slashAmount,
+                slashUsdWad,
+                curatorState.bond,
+                curatorState.frozen
+            );
+        }
 
         emit EpochAlphaRecorded(curator, msg.sender, poolId, epochStart, epochAlpha, newCumAlpha, newHwm, feeUsdWad);
     }
@@ -266,7 +313,7 @@ contract CuratorBondHook is BaseHook, ReentrancyGuard {
         if (!registeredVault[vault]) revert VaultNotRegistered();
         curator = vaultToCurator[vault];
         if (vaultCuratorByPool[vault][poolId] != curator) revert VaultNotRegistered();
-        if (curators[curator].frozen) revert CuratorFrozen();
+        if (advanceEpoch && curators[curator].frozen) revert CuratorFrozen();
 
         Curator storage curatorState = curators[curator];
         if (advanceEpoch && block.timestamp >= uint256(curatorState.epochStart) + epochLength) {

@@ -1,48 +1,56 @@
 # CuratorBond
 
-CuratorBond is intended to let liquidity curators manage Uniswap v4 liquidity under enforceable mandates, with collateral at risk and future performance-based rewards or penalties. Those rewards and penalties are not implemented yet.
+CuratorBond is a Uniswap v4 curated-liquidity protocol prototype that aligns liquidity curators with LPs through escrowed collateral bonds, passive-twin benchmarking, high-water-mark (HWM) alpha-only performance fees, and automatic negative-alpha bond slashing.
 
-## Implemented today
+## Problem & Architecture
 
-- `CuratorBondHook` registers a vault/curator for a specific pool, escrows a configured ERC20 bond, and enforces range-width and per-epoch liquidity-change limits.
-- A removal followed by an addition with the same vault, pool, and position salt counts as one logical rebalance. A removal without a matching addition still consumes the limit; add-only changes also consume it.
-- Registration and top-ups require exact token receipt. Fee-on-transfer deposits revert. The configured bond token must be a standard, exact-transfer, non-rebasing ERC20; rebases cannot be reliably detected or made safe by balance-delta checks.
-- `CuratorVault` is a minimal prototype that adds and removes liquidity through the real PoolManager unlock/callback flow. Its tests exercise that flow, but do not constitute a production-ready vault integration.
-- The vault records a passive twin snapshot using the hook's `epochStart`, measures `StateLibrary.getFeeGrowthInside` deltas, and maintains the fixed `[-600, 600]` anchor plus one persistent 1-liquidity anchor per distinct twin range, reusing the fixed anchor when ranges coincide. Curator rebalances do not change the in-epoch snapshot.
-- The vault has one immutable curator and one immutable depositor. That depositor owns all recorded shares and can withdraw only the curator position; permanent anchor positions and their accrued fees are not withdrawn. Multiple depositors, transferable shares, and partial withdrawals are not supported.
-- Tests cover the hook's direct callback rules, the vault's basic unlock flow, and Twin fee-growth reads.
-- `sim/` contains historical-data simulation code; simulated fee income and strategy behavior are not on-chain performance evidence.
+Traditional LP vaults either charge flat management/fee cuts regardless of benchmark performance or expose LPs to unchecked active-management losses. CuratorBond enforces on-chain accountability across four core contracts:
 
-## In progress
+- **`CuratorBondHook` (`src/CuratorBondHook.sol`):** Uniswap v4 hook (`beforeAddLiquidity`, `beforeRemoveLiquidity`) that registers a 1:1 `(curator, vault, poolId)` pair, escrows ERC20 `bondToken`, enforces range-width and per-epoch rebalance limits, tracks authoritative `cumAlpha` and `hwm`, and executes bond slashing on negative alpha.
+- **`CuratorVault` (`src/CuratorVault.sol`):** Single-depositor / single-curator prototype vault that manages Uniswap v4 liquidity via `PoolManager.unlock`, maintains the passive twin benchmark and persistent boundary anchors, settles epochs permissionlessly (`settleEpoch()`), isolates curator fees (`claimFees()`) and slashed bond collateral (`claimSlashedBond()`) from LP assets, and enforces permanent exit-only mode (`vaultClosed`) on unsettled early withdrawal.
+- **`PortfolioValuation` (`src/libraries/PortfolioValuation.sol`):** Pure fixed-point math (`FullMath.mulDiv`) for USD WAD valuation, relative alpha, HWM fee calculation (`calculateHwmAndFee`), 50/50 in-kind fee conversion (`feeAmountsInKind`), and conservative bond-slash calculation (`calculateSlash`).
+- **`SettlementOracle` (`src/oracle/SettlementOracle.sol`):** Chainlink-compatible `IAggregatorV3` adapter validating round completeness, non-zero positive answers, `MAX_STALENESS = 1 hours`, 1% pool-to-oracle price deviation, and `bondToken` pricing.
 
-- Hardening the prototype vault for production use, including broader deposit/withdrawal and integration coverage.
-- End-to-end validation of mined hook deployment with chain-specific PoolManager and bond-token configuration.
+## Epoch Lifecycle, Alpha Fees & Bond Slashing
 
-## Planned
+1. **Registration & Deposit:** Curator posts `requiredBond(mandate)` in `bondToken` to `CuratorBondHook.register()`. `CuratorVault.depositAndAddLiquidity()` deploys LP capital and snapshots the passive twin benchmark + persistent boundary anchors.
+2. **Active Epoch:** Curator rebalances within mandate width and rebalance caps.
+3. **Permissionless Settlement (`settleEpoch()`):** After `epochStart + epochLength`, anyone can settle:
+   - Vault computes `alphaUsdWad = curatorDeltaUsdWad - twinDeltaUsdWad` and fetches live `bondPriceUsdWad` and `bondToken` decimals from `SettlementOracle`.
+   - Vault calls `hook.recordEpochAlpha(...)` with exact balance-delta checks on both sides.
+   - **Positive alpha above HWM:** Updates `cumAlpha` and `hwm`; accrues `feeUsdWad = (newCumAlpha - priorHwm) * feeBps / 10_000`, converted 50/50 into `token0`/`token1` liabilities (`claimFees()`).
+   - **Negative alpha (Bond Slashing):** `PortfolioValuation.calculateSlash()` converts `|epochAlpha|` to raw `bondToken` units (rounded down), caps by `maxSlashBpsPerEpoch` and remaining `bond`, and computes `slashUsdWad` from the actual `slashAmount`. Hook deducts `curatorState.bond`, freezes the curator (`frozen = true`) if `bond < requiredBond` (blocking new liquidity/rebalances until `topUpBond()` restores it, while keeping LP `withdrawAll()` open), and transfers `slashAmount` to the Vault. Vault verifies its exact `bondToken` balance increase and credits `claimableSlashedBond` for `depositor` to claim via `claimSlashedBond()`.
 
-- Multi-depositor share accounting and share transfers.
-- Valuation/oracle design, epoch settlement, alpha/high-water-mark accounting, performance rewards, and bond slashing.
-- Deposit/withdraw queues, safety controls, and any frontend.
-
-## Important limitations
-
-- Bonds are denominated in the configured bond token's raw units, not necessarily pool token1. No conversion, valuation, reward, or slashing path currently exists.
-- The hook trusts a registered vault contract's `curator()` identity and callback behavior. The current prototype has one immutable curator/depositor and one active pool position, and is not production-ready.
-- Anchors use the existing hook range and rebalance checks. The fixed `[-600, 600]` anchor therefore requires a mandate allowing 1,200 ticks; anchor additions also consume rebalance allowance. Deposit maxima must include anchor funding. Anchors are permanent, and their principal and accrued fees remain locked.
-- A withdrawal that causes the hook's epoch to roll checkpoints the prior twin; a new twin snapshot is deferred until the curator opens another position.
-- A standard ERC20 interface cannot establish that a token will never rebase. Deploy only with a reviewed fixed-balance, exact-transfer token.
-- No production deployment has been performed or validated.
-
-## Build and tests
+## Build, Test & Demo
 
 ```bash
-forge build
+# Build & verify EIP-170 runtime sizes (requires optimizer + via_ir in foundry.toml)
+forge build --sizes
+
+# Run full Foundry unit & integration suite (130 tests)
 forge test
+
+# Run the end-to-end prototype demo
+forge test --match-path test/integration/CuratorBondE2EDemo.t.sol -vvv
+
+# Verify Solidity formatting
+forge fmt --check src test script
+
+# Run historical simulation (real ETH/USDT prices, simulated strategies)
 cd sim
 npm test
+npm run simulate -- data/ethusdt-1h.csv
 ```
 
-The CuratorBond hook deployment script expects `CURATOR_BOND_TOKEN`, `CURATOR_BASE_BOND`, `CURATOR_BOND_PER_RISK_UNIT`, and `CURATOR_EPOCH_LENGTH` to be set. Its CREATE2 address mining uses the hook's actual permission mask. The remaining template pool/liquidity scripts are not a CuratorBond vault flow and must not be treated as operational integration.
+## Deployment Configuration
+
+Copy `.env.example` to `.env` (never commit `.env` or private keys) and configure `RPC_URL`, `PRIVATE_KEY`, and `CURATOR_*` parameters for `script/00_DeployHook.s.sol` (which mines a CREATE2 salt matching `getHookPermissions()`).
+
+## Limitations, Simulation & Security Status
+
+- **Prototype scope:** `CuratorVault` supports one immutable `depositor`, one immutable `curator`, and one active pool position. Multi-depositor shares, share transfers, and partial withdrawals are not implemented.
+- **Simulated vs. real:** `sim/` uses historical Binance ETH/USDT 1h klines with rule-based simulated strategies and an assumed CEX volume share; simulated results are not live on-chain performance.
+- **Security & deployment status:** **No independent security audit has been performed**, and **no live mainnet or testnet deployment has been broadcast**. Do not deploy to mainnet without an external audit and multi-depositor hardening.
 
 ## Inherited Foundry template reference
 
