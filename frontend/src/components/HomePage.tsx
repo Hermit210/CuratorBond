@@ -168,7 +168,7 @@ export function HomePage() {
           display: flex;
           flex-direction: column;
           gap: 60px;
-          animation: fadeIn 0.6s ease-out;
+          animation: fadeIn 0.3s ease-out;
         }
 
         /* Hero Section */
@@ -185,16 +185,16 @@ export function HomePage() {
           align-items: center;
           gap: 10px;
           padding: 10px 16px;
-          background: rgba(20, 184, 166, 0.1);
+          background: rgba(20, 184, 166, 0.08);
           border: 1px solid rgba(20, 184, 166, 0.3);
           border-radius: 20px;
           font-size: 12px;
-          font-weight: 600;
+          font-weight: 700;
           color: var(--accent-primary);
           text-transform: uppercase;
           letter-spacing: 0.05em;
           width: fit-content;
-          animation: slideInDown 0.5s ease-out;
+          animation: slideInDown 0.3s ease-out;
         }
 
         .badge-dot {
@@ -202,7 +202,6 @@ export function HomePage() {
           height: 8px;
           background: var(--accent-primary);
           border-radius: 50%;
-          animation: pulse 2s ease-in-out infinite;
         }
 
         .hero-title {
@@ -212,14 +211,12 @@ export function HomePage() {
           line-height: 1.2;
           margin: 24px 0 20px;
           color: var(--text-primary);
-          animation: slideInUp 0.6s ease-out;
+          animation: slideInUp 0.4s ease-out;
         }
 
         .text-gradient {
-          background: linear-gradient(135deg, #2dd4bf 0%, #14b8a6 50%, #0f766e 100%);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-          background-clip: text;
+          color: var(--accent-primary);
+          font-weight: 700;
         }
 
         .hero-subtitle {
@@ -227,14 +224,14 @@ export function HomePage() {
           line-height: 1.8;
           color: var(--text-secondary);
           margin-bottom: 32px;
-          animation: slideInUp 0.7s ease-out;
+          animation: slideInUp 0.4s ease-out;
         }
 
         .hero-cta {
           display: flex;
           gap: 16px;
           margin-bottom: 48px;
-          animation: slideInUp 0.8s ease-out;
+          animation: slideInUp 0.4s ease-out;
         }
 
         .btn-large {
@@ -251,10 +248,10 @@ export function HomePage() {
 
         .stat-item {
           padding: 16px;
-          background: rgba(20, 184, 166, 0.1);
-          border: 1px solid rgba(20, 184, 166, 0.2);
+          background: var(--bg-surface);
+          border: 1px solid var(--border-warm);
           border-radius: 12px;
-          animation: scaleIn 0.5s ease-out;
+          animation: slideInUp 0.4s ease-out;
         }
 
         .stat-value {
@@ -269,6 +266,7 @@ export function HomePage() {
           color: var(--text-secondary);
           text-transform: uppercase;
           letter-spacing: 0.03em;
+          font-weight: 700;
         }
 
         .hero-visual {
@@ -278,20 +276,19 @@ export function HomePage() {
           align-items: flex-end;
           justify-content: center;
           gap: 12px;
-          animation: slideInRight 0.7s ease-out;
+          animation: slideInUp 0.4s ease-out;
         }
 
         .hero-glow {
           position: absolute;
           width: 300px;
           height: 300px;
-          background: radial-gradient(circle, rgba(20, 184, 166, 0.2) 0%, transparent 70%);
+          background: transparent;
           border-radius: 50%;
           top: 50%;
           left: 50%;
           transform: translate(-50%, -50%);
-          filter: blur(40px);
-          animation: glow 4s ease-in-out infinite;
+          filter: none;
         }
 
         .hero-chart {
@@ -305,23 +302,21 @@ export function HomePage() {
 
         .chart-bar {
           width: 24px;
-          background: linear-gradient(180deg, #2dd4bf 0%, #14b8a6 100%);
+          background: var(--accent-primary);
           border-radius: 6px 6px 0 0;
           transition: all 0.3s ease;
           cursor: pointer;
-          box-shadow: 0 4px 15px rgba(20, 184, 166, 0.3);
-          animation: slideInUp 0.6s ease-out backwards;
+          animation: slideInUp 0.4s ease-out backwards;
         }
 
         .chart-bar:nth-child(1) { animation-delay: 0.1s; }
-        .chart-bar:nth-child(2) { animation-delay: 0.2s; }
-        .chart-bar:nth-child(3) { animation-delay: 0.3s; }
-        .chart-bar:nth-child(4) { animation-delay: 0.4s; }
-        .chart-bar:nth-child(5) { animation-delay: 0.5s; }
+        .chart-bar:nth-child(2) { animation-delay: 0.15s; }
+        .chart-bar:nth-child(3) { animation-delay: 0.2s; }
+        .chart-bar:nth-child(4) { animation-delay: 0.25s; }
+        .chart-bar:nth-child(5) { animation-delay: 0.3s; }
 
         .chart-bar:hover {
           transform: scaleY(1.1);
-          filter: brightness(1.2);
         }
 
         /* Features Section */
@@ -348,6 +343,7 @@ export function HomePage() {
           font-size: 16px;
           color: var(--text-secondary);
           margin: 0;
+          font-weight: 600;
         }
 
         .features-grid {
@@ -358,11 +354,11 @@ export function HomePage() {
 
         .feature-card {
           padding: 28px;
-          background: rgba(30, 41, 59, 0.6);
+          background: var(--bg-surface);
           border: 1px solid var(--border-warm);
           border-radius: var(--radius-lg);
           transition: all 0.3s ease;
-          animation: slideInUp 0.5s ease-out;
+          animation: slideInUp 0.4s ease-out;
           position: relative;
           overflow: hidden;
         }
@@ -374,15 +370,15 @@ export function HomePage() {
           right: -50%;
           width: 200px;
           height: 200px;
-          background: radial-gradient(circle, rgba(20, 184, 166, 0.1) 0%, transparent 70%);
+          background: transparent;
           border-radius: 50%;
           transition: all 0.3s ease;
         }
 
         .feature-card:hover {
           border-color: var(--accent-primary);
-          background: rgba(30, 41, 59, 0.8);
-          transform: translateY(-8px);
+          background: var(--bg-hover);
+          transform: translateY(-4px);
           box-shadow: var(--shadow-hover);
         }
 
@@ -397,12 +393,13 @@ export function HomePage() {
           display: flex;
           width: 56px;
           height: 56px;
-          background: rgba(20, 184, 166, 0.1);
+          background: rgba(20, 184, 166, 0.08);
           border-radius: 12px;
           align-items: center;
           justify-content: center;
           position: relative;
           z-index: 1;
+          color: var(--accent-primary);
         }
 
         .feature-card h3 {
@@ -421,16 +418,17 @@ export function HomePage() {
           margin: 0 0 16px;
           position: relative;
           z-index: 1;
+          font-weight: 600;
         }
 
         .feature-badge {
           display: inline-block;
           padding: 6px 12px;
-          background: rgba(20, 184, 166, 0.1);
+          background: rgba(20, 184, 166, 0.08);
           border: 1px solid rgba(20, 184, 166, 0.3);
           border-radius: 20px;
           font-size: 11px;
-          font-weight: 600;
+          font-weight: 700;
           color: var(--accent-primary);
           text-transform: uppercase;
           letter-spacing: 0.03em;
@@ -458,7 +456,7 @@ export function HomePage() {
           gap: 16px;
           flex: 1;
           min-width: 200px;
-          animation: slideInUp 0.5s ease-out;
+          animation: slideInUp 0.4s ease-out;
         }
 
         .flow-number {
@@ -467,13 +465,13 @@ export function HomePage() {
           justify-content: center;
           width: 48px;
           height: 48px;
-          background: linear-gradient(135deg, #14b8a6 0%, #0f766e 100%);
+          background: var(--accent-primary);
           border-radius: 50%;
           font-size: 20px;
           font-weight: 700;
           color: white;
           flex-shrink: 0;
-          box-shadow: 0 4px 15px rgba(20, 184, 166, 0.3);
+          box-shadow: var(--shadow-card);
         }
 
         .flow-content h4 {
@@ -487,6 +485,7 @@ export function HomePage() {
           font-size: 13px;
           color: var(--text-secondary);
           margin: 0;
+          font-weight: 600;
         }
 
         .flow-arrow {
@@ -498,11 +497,11 @@ export function HomePage() {
         /* CTA Section */
         .cta-section {
           padding: 48px;
-          background: linear-gradient(135deg, rgba(20, 184, 166, 0.1) 0%, rgba(147, 51, 234, 0.1) 100%);
+          background: rgba(20, 184, 166, 0.05);
           border: 1px solid rgba(20, 184, 166, 0.2);
           border-radius: var(--radius-lg);
           text-align: center;
-          animation: slideInUp 0.6s ease-out;
+          animation: slideInUp 0.4s ease-out;
         }
 
         .cta-content h2 {
@@ -519,6 +518,7 @@ export function HomePage() {
           margin: 0;
           max-width: 500px;
           margin: 0 auto;
+          font-weight: 600;
         }
 
         @media (max-width: 1024px) {

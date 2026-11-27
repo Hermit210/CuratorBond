@@ -120,14 +120,13 @@ export function NavBar({ onNavigate, currentPage }: NavBarProps) {
 
       <style>{`
         .navbar {
-          background: rgba(30, 41, 59, 0.8);
-          backdrop-filter: blur(10px);
+          background: var(--bg-surface);
           border-bottom: 1px solid var(--border-warm);
           position: sticky;
           top: 0;
           z-index: 100;
-          animation: slideInDown 0.5s ease-out;
-          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+          animation: slideInDown 0.3s ease-out;
+          box-shadow: var(--shadow-card);
         }
 
         .navbar-container {
@@ -146,27 +145,23 @@ export function NavBar({ onNavigate, currentPage }: NavBarProps) {
           align-items: center;
           gap: 10px;
           cursor: pointer;
-          transition: all 0.3s ease;
+          transition: all 0.2s ease;
           white-space: nowrap;
         }
 
         .navbar-brand:hover {
-          transform: translateY(-2px);
+          transform: translateY(-1px);
         }
 
         .navbar-icon {
           font-size: 28px;
-          animation: float 3s ease-in-out infinite;
         }
 
         .navbar-title {
           font-family: var(--font-serif);
           font-size: 20px;
           font-weight: 700;
-          background: linear-gradient(135deg, #2dd4bf 0%, #14b8a6 100%);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-          background-clip: text;
+          color: var(--text-primary);
           letter-spacing: -0.01em;
         }
 
@@ -187,9 +182,9 @@ export function NavBar({ onNavigate, currentPage }: NavBarProps) {
           border: none;
           color: var(--text-secondary);
           font-size: 14px;
-          font-weight: 600;
+          font-weight: 700;
           cursor: pointer;
-          transition: all 0.3s ease;
+          transition: all 0.2s ease;
           display: flex;
           align-items: center;
           gap: 6px;
@@ -199,7 +194,7 @@ export function NavBar({ onNavigate, currentPage }: NavBarProps) {
 
         .nav-item:hover {
           color: var(--accent-primary);
-          transform: translateY(-2px);
+          transform: translateY(-1px);
         }
 
         .nav-item.active {
@@ -235,26 +230,26 @@ export function NavBar({ onNavigate, currentPage }: NavBarProps) {
         }
 
         .wallet-button {
-          background: rgba(20, 184, 166, 0.1);
+          background: rgba(20, 184, 166, 0.08);
           border: 1px solid rgba(20, 184, 166, 0.3);
           padding: 8px 14px;
           border-radius: 8px;
           color: var(--text-primary);
           font-size: 13px;
-          font-weight: 600;
+          font-weight: 700;
           font-family: var(--font-mono);
           cursor: pointer;
           display: flex;
           align-items: center;
           gap: 8px;
-          transition: all 0.3s ease;
+          transition: all 0.2s ease;
         }
 
         .wallet-button:hover {
-          background: rgba(20, 184, 166, 0.2);
+          background: rgba(20, 184, 166, 0.15);
           border-color: var(--accent-primary);
-          transform: translateY(-2px);
-          box-shadow: 0 4px 12px rgba(20, 184, 166, 0.2);
+          transform: translateY(-1px);
+          box-shadow: var(--shadow-card);
         }
 
         .wallet-dot {
@@ -263,7 +258,6 @@ export function NavBar({ onNavigate, currentPage }: NavBarProps) {
           height: 8px;
           background: #10b981;
           border-radius: 50%;
-          animation: pulse 2s ease-in-out infinite;
         }
 
         .dropdown-menu {
