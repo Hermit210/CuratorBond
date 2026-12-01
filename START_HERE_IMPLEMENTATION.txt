@@ -1,0 +1,552 @@
+╔════════════════════════════════════════════════════════════════════════════╗
+║                                                                            ║
+║          CURATORBAND: FROM PRIVATE DEMO TO PUBLIC PROTOCOL                 ║
+║                 TECHNICAL IMPLEMENTATION SPECIFICATION                      ║
+║                                                                            ║
+║                      Status: Ready to Implement                            ║
+║                      Date: November 29, 2026                               ║
+║                      No Code Changes Yet                                   ║
+║                                                                            ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+DOCUMENT ROADMAP
+════════════════════════════════════════════════════════════════════════════
+
+You now have 7 documents to guide implementation:
+
+PHASE 1: UNDERSTAND (Read First)
+────────────────────────────────
+  1. ⭐ QUICK_REFERENCE.txt (5 min)
+     → What we're building, why, and what's blocking it
+     
+  2. 📋 REVIEW_SUMMARY.txt (15 min)
+     → Detailed findings from code review
+     
+  3. 📊 PUBLIC_PROTOCOL_GAPS.md (20 min)
+     → Gap analysis with blocking issues
+     
+  4. 📖 ARCHITECTURE_REVIEW.md (60 min)
+     → Full code analysis with citations
+
+PHASE 2: PLAN (Read Second)
+────────────────────────────
+  5. ✅ TECHNICAL_IMPLEMENTATION_SPEC.md (120 min - THIS IS YOUR SPEC)
+     → Contract-by-contract implementation details
+     → Data structures, functions, edge cases, tests
+     
+  6. 📋 IMPLEMENTATION_SUMMARY.md (30 min)
+     → High-level overview of what to build
+     
+  7. 🚀 START_HERE_IMPLEMENTATION.txt (This file)
+     → Navigation guide
+
+PHASE 3: BUILD (Use Spec)
+─────────────────────────
+  → Follow TECHNICAL_IMPLEMENTATION_SPEC.md exactly
+  → 6 contracts to build in 3 phases
+  → Each contract has: data structures, functions, interactions, tests
+
+
+════════════════════════════════════════════════════════════════════════════
+THE BLUEPRINT (What to Build)
+════════════════════════════════════════════════════════════════════════════
+
+Target: Public multi-user marketplace where:
+
+1. Anyone can discover curators
+2. Multiple curators register independently
+3. Curators create vaults for pools on-demand
+4. Multiple LPs deposit into each vault
+5. Each LP owns tracked shares, fees, withdrawals
+6. All transparent, permissionless, decentralized
+7. No hardcoded addresses or manual setup
+8. Settlement automated for safety
+
+
+════════════════════════════════════════════════════════════════════════════
+THE DESIGN (How It Works)
+════════════════════════════════════════════════════════════════════════════
+
+Current (Private):
+  LP (hardcoded) → Vault (immutable) ← Curator (hardcoded)
+
+Target (Public):
+  
+  User Layer
+  ├─ Registry (discover curators)
+  ├─ Factory (create vaults)
+  └─ PoolRegistry (find pools)
+         ↓
+  Multi-LP Layer
+  └─ ERC4626 Wrapper (aggregate LPs)
+         ↓
+  Position Layer
+  ├─ CuratorVault (unchanged!)
+  ├─ CuratorBondHook (unchanged!)
+  └─ SettlementOracle (unchanged!)
+         ↓
+  On-Chain Layer
+  └─ Uniswap v4 PoolManager
+
+
+════════════════════════════════════════════════════════════════════════════
+THE 6 CONTRACTS (What to Code)
+════════════════════════════════════════════════════════════════════════════
+
+PHASE 1 (Week 1) - Infrastructure
+──────────────────────────────────
+
+  1. CuratorRegistry.sol (150 lines)
+     What: Curator discovery and stats tracking
+     Functions: registerCurator(), addVault(), getCurators(), getStats()
+     Risk: 🟢 Low
+     Tests: 10 unit tests
+     Spec Location: Section "Feature 1: Curator Registry"
+
+  2. VaultFactory.sol (100 lines)
+     What: On-demand vault creation
+     Functions: createVault(), registerVault()
+     Risk: 🟢 Low
+     Tests: 10 unit tests
+     Spec Location: Section "Feature 2: Vault Factory"
+
+  3. PoolRegistry.sol (120 lines)
+     What: Pool discovery and TVL tracking
+     Functions: registerPool(), addCurator(), updateTVL(), getPools()
+     Risk: 🟢 Low
+     Tests: 10 unit tests
+     Spec Location: Section "Feature 4: Pool Registry"
+
+PHASE 2 (Week 2) - Multi-LP Support
+────────────────────────────────────
+
+  4. CuratorVaultShares.sol (400 lines) ⚠️ CRITICAL
+     What: ERC4626 wrapper for multi-LP deposits
+     Functions: deposit(), withdraw(), curatorDepositToUnderlying(), 
+               distributeFeesAndSlash(), claimRewards()
+     Risk: 🟡 MEDIUM (fund accounting)
+     Tests: 30 unit + 20 integration + 100 fuzzing
+     Spec Location: Section "Feature 3: Multi-LP Vault (ERC4626 Wrapper)"
+
+PHASE 3 (Week 3) - Polish & Automation
+───────────────────────────────────────
+
+  5. CuratorBondTreasury.sol (50 lines)
+     What: Protocol fee accumulation
+     Functions: recordProtocolFee(), withdrawFees()
+     Risk: 🟢 Low
+     Tests: 5 unit tests
+     Spec Location: Section "Feature 5: Protocol Fee Distribution"
+
+  6. Settlement Keeper Integration (100 lines)
+     What: Auto-call settleEpoch() after epoch expiry
+     Options: Gelato (off-chain) or on-chain queue
+     Risk: 🟢 Low
+     Tests: 5 unit tests
+     Spec Location: Section "Feature 6: Settlement Automation"
+
+
+════════════════════════════════════════════════════════════════════════════
+HOW TO READ THE SPEC
+════════════════════════════════════════════════════════════════════════════
+
+For each contract, the spec provides:
+
+1. Contract Purpose
+   → What problem does it solve?
+   
+2. Data Structures
+   → Copy-paste ready Solidity structs and mappings
+   
+3. Key Functions
+   → Full function signature with pseudocode/logic
+   → Input validation
+   → State changes
+   → Events
+   
+4. Interactions
+   → Which contracts call this?
+   → Which contracts does this call?
+   
+5. Edge Cases
+   → What can go wrong?
+   → How to handle it?
+   
+6. Tests
+   → Exactly which test cases to write
+   → What scenarios to cover
+
+
+════════════════════════════════════════════════════════════════════════════
+WHAT NOT TO CHANGE
+════════════════════════════════════════════════════════════════════════════
+
+🔒 LOCKED (Do Not Modify)
+  ✗ CuratorBondHook.sol - Core bond/slashing logic
+  ✗ CuratorVault.sol - Core vault/settlement logic
+  ✗ SettlementOracle.sol - Oracle logic
+  ✗ PortfolioValuation.sol - Math logic
+
+Result: All 26 existing tests pass unchanged.
+
+
+════════════════════════════════════════════════════════════════════════════
+CRITICAL SUCCESS FACTOR: ERC4626 Wrapper
+════════════════════════════════════════════════════════════════════════════
+
+This is the most complex contract and most important for public MVP.
+
+What it must do:
+  1. Accept deposits from multiple LPs
+  2. Track each LP's share
+  3. Call underlying vault to manage position
+  4. Distribute fees pro-rata
+  5. Distribute slashes pro-rata
+  6. Allow LP to withdraw only their share
+  7. Prevent LP from withdrawing others' funds
+
+Why it's risky:
+  → Fund accounting errors can lock up LP capital
+  → Rounding errors can cause 1 wei loss
+  → Settlement timing must be perfect
+  → Must handle edge cases (disappeared curator, failed settlement)
+
+Mitigations:
+  → Use OpenZeppelin ERC4626 (battle-tested)
+  → 30+ unit tests
+  → 100+ fuzzing scenarios
+  → Fixed-point math library (no cheap rounding)
+  → Staged rollout (start with 1 curator)
+  → Insurance pool for first 30 days
+
+Specification: Section "Feature 3: Multi-LP Vault (ERC4626 Wrapper)"
+
+
+════════════════════════════════════════════════════════════════════════════
+KEY DESIGN DECISIONS (Why We're Doing It This Way)
+════════════════════════════════════════════════════════════════════════════
+
+1. Wrapper Pattern (Not Multi-Depositor Redesign)
+   ✓ Preserves CuratorVault completely
+   ✓ All existing tests pass unchanged
+   ✓ Easier to audit
+   ✗ One extra token transfer (acceptable for testnet)
+
+2. Curator Bond Escrow (In Hook, Unchanged)
+   ✓ Bond stays in hook as originally designed
+   ✓ Hook performs slashing automatically
+   ✓ Wrapper distributes slashed bond to LPs
+   ✓ No new funds flow
+
+3. Permissionless Settlement (Unchanged)
+   ✓ Anyone can call settleEpoch()
+   ✓ No LP lockup if curator disappears
+   ✓ Automation optional (Gelato or keeper)
+
+4. No Admin Backdoor
+   ✓ All new contracts permissionless
+   ✓ Only LP/curator identity verification
+   ✓ No owner variable (or immutable upon first use)
+   ✓ No pause functions
+   ✓ No fund withdrawal by protocol
+
+
+════════════════════════════════════════════════════════════════════════════
+MULTI-LP SHARE ACCOUNTING EXAMPLE
+════════════════════════════════════════════════════════════════════════════
+
+This is how shares work (read the spec for full details):
+
+Deposit Phase:
+  Alice: 10 ETH + 100 USDC (value = $20,000)
+         → Shares = $20,000 (first LP)
+  
+  Bob: 5 ETH + 50 USDC (value = $10,000)
+       → Pool value = $20,000
+       → Bob's shares = (10,000 / 20,000) × Alice's shares = 0.5×
+
+Settlement Phase:
+  Alpha = +$3,000 (curator beat benchmark)
+  Fees = 10% = $300
+    Alice gets: (Alice's % of shares) × $300
+    Bob gets: (Bob's % of shares) × $300
+  
+Withdrawal Phase:
+  Alice withdraws:
+    Amount0 = (Alice's shares / total shares) × remaining token0
+    Amount1 = (Alice's shares / total shares) × remaining token1
+    
+  Bob gets exact same calculation for his share.
+
+Key Invariant: Alice cannot access Bob's tokens, ever.
+
+
+════════════════════════════════════════════════════════════════════════════
+TESTING STRATEGY
+════════════════════════════════════════════════════════════════════════════
+
+Unit Tests (By Contract):
+  CuratorRegistry: 10 tests
+  VaultFactory: 10 tests
+  PoolRegistry: 10 tests
+  CuratorVaultShares: 30 tests ← Most complex
+  Treasury: 5 tests
+  Keeper: 5 tests
+  Total: 70 unit tests
+
+Integration Tests:
+  Multi-LP end-to-end: 20 tests
+  Fuzzing (100+ scenarios): Random deposits/withdrawals/settlements
+  Edge cases: 10 tests
+  
+Compatibility Tests:
+  All 26 existing tests pass unchanged ← CRITICAL
+
+Total: 100+ tests
+
+
+════════════════════════════════════════════════════════════════════════════
+TIMELINE
+════════════════════════════════════════════════════════════════════════════
+
+Phase 1 (Week 1): Infrastructure
+  Monday-Friday: 3 registries + tests
+  Deliverable: Curator discovery working
+  Risk: 🟢 Low
+  
+Phase 2 (Week 2): Multi-LP
+  Monday-Friday: ERC4626 wrapper + tests + fuzzing
+  Deliverable: Multiple LPs per vault, shares working
+  Risk: 🟡 Medium
+  
+Phase 3 (Week 3): Polish
+  Monday-Friday: Treasury + Keeper + Frontend + tests
+  Deliverable: Public testnet MVP ready
+  Risk: 🟢 Low
+
+Total: 3 weeks, 2-3 developers, 18-20 person-days
+
+
+════════════════════════════════════════════════════════════════════════════
+ACCEPTANCE CRITERIA (All Must Pass)
+════════════════════════════════════════════════════════════════════════════
+
+Functional:
+  ✅ Curator can register and be discovered
+  ✅ Multiple curators can coexist
+  ✅ Curator can create vault (not hardcoded)
+  ✅ Multiple LPs can deposit
+  ✅ Each LP's ownership tracked
+  ✅ One LP cannot withdraw another's tokens
+  ✅ Fees distributed pro-rata
+  ✅ Slashes distributed pro-rata
+  ✅ Curator can disappear → LP still protected
+  ✅ No hardcoded addresses
+
+Technical:
+  ✅ All 26 existing tests pass
+  ✅ 70+ new tests pass
+  ✅ 100+ fuzzing scenarios pass
+  ✅ No new security bugs
+  ✅ No new admin privileges
+  ✅ No fund locks
+  ✅ No reentrancy issues
+  ✅ No checked math issues
+
+
+════════════════════════════════════════════════════════════════════════════
+HOW TO START
+════════════════════════════════════════════════════════════════════════════
+
+Step 1: Read Spec
+  → Open: TECHNICAL_IMPLEMENTATION_SPEC.md
+  → Focus on: Feature 1-3 (highest priority)
+  → Time: 2 hours
+
+Step 2: Setup Git
+  → Branch 1: feature/curator-registry
+  → Branch 2: feature/vault-factory
+  → Branch 3: feature/pool-registry
+  → Branch 4: feature/erc4626-wrapper
+  → Branch 5: feature/treasury
+  → Branch 6: feature/settlement-keeper
+
+Step 3: Phase 1 (Week 1)
+  → Implement 3 registries
+  → Write 30 unit tests
+  → Verify existing tests pass
+  → Merge to main
+
+Step 4: Phase 2 (Week 2)
+  → Implement ERC4626 wrapper
+  → Write 50+ tests (unit + integration + fuzzing)
+  → Verify existing tests pass
+  → Merge to main
+
+Step 5: Phase 3 (Week 3)
+  → Implement Treasury + Keeper
+  → Frontend integration
+  → End-to-end testing
+  → Ready for public testnet
+
+
+════════════════════════════════════════════════════════════════════════════
+DEVELOPER NOTES
+════════════════════════════════════════════════════════════════════════════
+
+Best Practices:
+  ✓ Follow existing code style (CuratorVault.sol patterns)
+  ✓ Use SafeERC20 for token transfers
+  ✓ Use nonReentrant guards
+  ✓ Emit events for all state changes
+  ✓ Validate inputs (require statements)
+  ✓ Use fixed-point math for shares (no cheaply rounded rounding)
+  ✓ Comment code for clarity
+  ✓ Write comprehensive tests BEFORE code (TDD)
+
+Dependencies:
+  ✓ OpenZeppelin Contracts (ERC4626, SafeERC20, etc.)
+  ✓ Existing CuratorBondHook interface
+  ✓ Existing CuratorVault interface
+  ✓ Forge testing framework (already in repo)
+
+Avoid:
+  ✗ Don't modify CuratorBondHook.sol
+  ✗ Don't modify CuratorVault.sol core logic
+  ✗ Don't remove reentrancy guards
+  ✗ Don't use unchecked math without comments
+  ✗ Don't skip edge case testing
+  ✗ Don't hardcode addresses
+  ✗ Don't skip fuzzing for multi-LP wrapper
+
+
+════════════════════════════════════════════════════════════════════════════
+WHAT'S ALREADY WORKING (Do Not Break)
+════════════════════════════════════════════════════════════════════════════
+
+✅ Bond Escrow
+  - CuratorBondHook holds bond
+  - Curator can topup
+  - Hook releases on slash
+  
+✅ Mandate Enforcement
+  - Hook checks range
+  - Hook checks rebalance limit
+  - Hook checks fees/slash bps
+  
+✅ Automatic Freezing
+  - Curator frozen if bond < required
+  - Frozen curator blocked from new positions
+  
+✅ Epoch Settlement
+  - Permissionless settleEpoch()
+  - Alpha calculated from oracle prices
+  - Fees and slashes distributed
+  
+✅ Twin Benchmark
+  - Passive twin position tracked
+  - Alpha = curator return - twin return
+  - Performance transparent
+  
+✅ Permissionless
+  - Anyone can settle epoch
+  - No centralized permission needed
+  - Protocol fully decentralized
+
+Result: All 26 integration tests passing unchanged.
+
+
+════════════════════════════════════════════════════════════════════════════
+RED FLAGS (If These Happen, Stop and Revisit)
+════════════════════════════════════════════════════════════════════════════
+
+🚨 Any Existing Test Fails
+   → Immediately revert last changes
+   → Debug without modifying core logic
+   
+🚨 LP Can Withdraw Another LP's Tokens
+   → Critical bug - fix immediately
+   → Add specific test case to prevent regression
+   
+🚨 Share Accounting Loses Funds
+   → Even 1 wei loss is a problem
+   → Use fixed-point math library
+   
+🚨 Coordinator Approval Called Twice Causes Revert
+   → Need idempotent settlement
+   → Make settlement replayable
+   
+🚨 Curator Frozen But LP Stuck
+   → LP must always have exit path
+   → Allow withdrawal after lock period
+
+
+════════════════════════════════════════════════════════════════════════════
+QUESTIONS? READ THESE SECTIONS
+════════════════════════════════════════════════════════════════════════════
+
+Q: How does multi-LP work?
+A: See Feature 3 in TECHNICAL_IMPLEMENTATION_SPEC.md
+
+Q: What if ERC4626 is too complex?
+A: It's not. Use OpenZeppelin implementation directly.
+
+Q: Do we really need 6 contracts?
+A: Yes. Separation of concerns makes testing and auditing easier.
+
+Q: What if I find a bug in the existing code?
+A: Document it, but don't fix it yet. Only fix blocking bugs for MVP.
+
+Q: Can we parallelize development?
+A: Yes! Phase 1 contracts (registries) are independent.
+
+Q: What about gas optimization?
+A: Testnet = not critical. Focus on correctness first.
+
+Q: When do we upgrade to Chainlink feeds?
+A: Post-testnet. Use mock feeds for now (already deployed on Anvil).
+
+
+════════════════════════════════════════════════════════════════════════════
+NEXT STEP: Begin Implementation
+════════════════════════════════════════════════════════════════════════════
+
+1. Open TECHNICAL_IMPLEMENTATION_SPEC.md
+2. Start with Feature 1: CuratorRegistry
+3. Code the contract following the spec exactly
+4. Write unit tests as you code (TDD)
+5. Verify existing tests still pass
+6. Move to Feature 2, then 3, etc.
+
+The spec is complete and ready. Just follow it.
+
+
+════════════════════════════════════════════════════════════════════════════
+Document Files in This Directory
+════════════════════════════════════════════════════════════════════════════
+
+Review Documents (Read First):
+  • QUICK_REFERENCE.txt (5 min)
+  • REVIEW_SUMMARY.txt (15 min)
+  • PUBLIC_PROTOCOL_GAPS.md (20 min)
+  • ARCHITECTURE_REVIEW.md (60 min)
+
+Implementation Specification (Use for Coding):
+  • TECHNICAL_IMPLEMENTATION_SPEC.md ← YOUR SPEC
+  • IMPLEMENTATION_SUMMARY.md
+  • START_HERE_IMPLEMENTATION.txt ← This file
+
+Deployment Info:
+  • DEPLOYMENT_INSTRUCTIONS.md
+  • .env.example (deployed addresses)
+
+Code:
+  • src/ (smart contracts)
+  • frontend/ (React app)
+  • script/ (deployment scripts)
+  • test/ (integration tests)
+
+
+════════════════════════════════════════════════════════════════════════════
+Good luck! You've got this. 🚀
+════════════════════════════════════════════════════════════════════════════
