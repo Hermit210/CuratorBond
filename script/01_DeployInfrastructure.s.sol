@@ -17,6 +17,10 @@ contract DeployInfrastructureScript is Script, Deployers {
     }
 
     function run() public {
+        // Safety guard: reject Mainnet and other unsupported chains
+        require(block.chainid == 31337 || block.chainid == 11155111, "Unsupported chain: use Anvil (31337) or Sepolia (11155111)");
+        require(block.chainid != 1, "MAINNET PROTECTION: This script cannot run on Ethereum Mainnet");
+        
         uint256 deployerPrivateKey = vm.envUint("PRIVATE_KEY");
         address deployerAddress = vm.addr(deployerPrivateKey);
         

@@ -2,22 +2,38 @@ import { LayoutDashboard, Shield, Vault } from "lucide-react";
 import { useState } from "react";
 import { HomePage } from "./components/HomePage";
 import { NavBar } from "./components/NavBar";
+import { NetworkGuard } from "./components/NetworkGuard";
 import { ContractConfigPanel } from "./components/ContractConfigPanel";
 import { CuratorPanel } from "./components/CuratorPanel";
 import { OverviewPanel } from "./components/OverviewPanel";
 import { TxStatusBanner } from "./components/TxStatusBanner";
 import { VaultEpochPanel } from "./components/VaultEpochPanel";
-import { loadInitialAddresses, saveAddresses, type ProtocolAddresses } from "./config/contracts";
+import { saveAddresses, type ProtocolAddresses } from "./config/contracts";
 import { useContractTx } from "./hooks/useContractTx";
 import { useProtocolState } from "./hooks/useProtocolState";
+import { useNetworkAddresses } from "./hooks/useNetworkAddresses";
 
 type TabId = "overview" | "curator" | "vault";
 type Page = "home" | "dashboard";
 
-export function App() {
+function AppContent() {
   const [page, setPage] = useState<Page>("home");
   const [tab, setTab] = useState<TabId>("overview");
-  const [addresses, setAddresses] = useState<ProtocolAddresses>(() => loadInitialAddresses());
+  
+  // Get addresses from currently connected chain at runtime
+  const networkAddresses = useNetworkAddresses();
+  // Allow manual override via local storage
+  const [addresses, setAddresses] = useState<ProtocolAddresses>(() => {
+    const stored = localStorage.getItem("curatorbond.addresses.v1");
+    if (stored) {
+      try {
+        return JSON.parse(stored) as ProtocolAddresses;
+      } catch {
+        return networkAddresses;
+      }
+    }
+    return networkAddresses;
+  });
 
   const state = useProtocolState(addresses);
   const txRunner = useContractTx(state.refetchAll);
@@ -127,6 +143,14 @@ export function App() {
         }
       `}</style>
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <NetworkGuard>
+      <AppContent />
+    </NetworkGuard>
   );
 }
 
