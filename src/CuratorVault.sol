@@ -16,6 +16,7 @@ import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 
 import {CuratorBondHook} from "./CuratorBondHook.sol";
 import {ICuratorVault} from "./interfaces/ICuratorVault.sol";
+import {Curator, Mandate} from "./interfaces/ICuratorBond.sol";
 import {PortfolioValuation} from "./libraries/PortfolioValuation.sol";
 import {SettlementOracle} from "./oracle/SettlementOracle.sol";
 
@@ -457,7 +458,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         if (_epochSettlements[epochStart].settled) revert EpochAlreadySettled();
 
         CuratorBondHook hook = CuratorBondHook(address(_poolKey.hooks));
-        (,,,,, uint64 hookEpochStart,) = hook.curators(curator);
+        (Mandate memory mandate, uint256 bond, int256 cumAlpha, int256 hwm, uint24 rebalancesThisEpoch, uint64 hookEpochStart, bool frozen) = hook.curators(curator);
         if (hookEpochStart != epochStart) revert EpochStateMismatch();
         if (block.timestamp < uint256(epochStart) + hook.epochLength()) revert EpochNotExpired();
         if (!_currentEpochComparable()) revert EpochNotComparable();
@@ -589,7 +590,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         private
         returns (bool newTwinEpoch, uint256 anchorSpend0, uint256 anchorSpend1)
     {
-        (,,,,, uint64 epochStart,) = CuratorBondHook(address(key.hooks)).curators(curator);
+        (Mandate memory mandate, uint256 bond, int256 cumAlpha, int256 hwm, uint24 rebalancesThisEpoch, uint64 epochStart, bool frozen) = CuratorBondHook(address(key.hooks)).curators(curator);
         if (_twinEpochInitialized) {
             if (currentTwinEpochStart == epochStart) return (false, 0, 0);
             _checkpointTwinEpoch(currentTwinEpochStart);
@@ -700,7 +701,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
 
     function _hookEpochExpired(PoolKey memory key) private view returns (bool) {
         CuratorBondHook hook = CuratorBondHook(address(key.hooks));
-        (,,,,, uint64 epochStart,) = hook.curators(curator);
+        (Mandate memory mandate, uint256 bond, int256 cumAlpha, int256 hwm, uint24 rebalancesThisEpoch, uint64 epochStart, bool frozen) = hook.curators(curator);
         return block.timestamp >= uint256(epochStart) + hook.epochLength();
     }
 
@@ -709,7 +710,7 @@ contract CuratorVault is ICuratorVault, IUnlockCallback, ReentrancyGuard {
         uint64 epochStart = currentTwinEpochStart;
         if (!_epochValuationInitialized[epochStart]) revert EpochStateMismatch();
         CuratorBondHook hook = CuratorBondHook(address(key.hooks));
-        (,,,,, uint64 hookEpochStart,) = hook.curators(curator);
+        (Mandate memory mandate, uint256 bond, int256 cumAlpha, int256 hwm, uint24 rebalancesThisEpoch, uint64 hookEpochStart, bool frozen) = hook.curators(curator);
         if (hookEpochStart != epochStart) revert EpochStateMismatch();
         if (block.timestamp >= uint256(hookEpochStart) + hook.epochLength() && !_epochSettlements[epochStart].settled) {
             revert SettlementRequired();
