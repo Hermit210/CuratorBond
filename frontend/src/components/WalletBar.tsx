@@ -1,6 +1,7 @@
 import { AlertTriangle, LogOut, Wallet } from "lucide-react";
 import { useAccount, useConnect, useDisconnect, useSwitchChain } from "wagmi";
-import { SUPPORTED_CHAIN } from "../config/wagmi";
+import { SUPPORTED_CHAINS } from "../config/wagmi";
+import { getNetworkConfig } from "../config/networks";
 import { shortAddr } from "../utils/format";
 
 export function WalletBar() {
@@ -9,25 +10,26 @@ export function WalletBar() {
   const { disconnect } = useDisconnect();
   const { switchChain, isPending: isSwitching } = useSwitchChain();
 
-  const wrongNetwork = isConnected && chainId !== SUPPORTED_CHAIN.id;
+  const isSupported = chainId === 31337 || chainId === 11155111;
+  const networkConfig = getNetworkConfig(chainId);
 
   return (
     <div className="wallet-bar">
       {isConnected ? (
         <>
-          {wrongNetwork ? (
+          {!isSupported ? (
             <button
               type="button"
               className="btn btn-danger"
-              onClick={() => switchChain({ chainId: SUPPORTED_CHAIN.id })}
+              onClick={() => switchChain({ chainId: SUPPORTED_CHAINS[0].id })}
               disabled={isSwitching}
             >
               <AlertTriangle size={14} />
-              {isSwitching ? "Switching…" : `Switch to ${SUPPORTED_CHAIN.name} (${SUPPORTED_CHAIN.id})`}
+              {isSwitching ? "Switching…" : `Switch to Supported Network`}
             </button>
           ) : (
             <span className="badge badge-success">
-              {SUPPORTED_CHAIN.name} ({SUPPORTED_CHAIN.id})
+              {networkConfig?.name} ({chainId})
             </span>
           )}
           <span className="badge badge-neutral tabular">{shortAddr(address)}</span>

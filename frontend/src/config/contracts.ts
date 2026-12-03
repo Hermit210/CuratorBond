@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem";
 import { isAddress, isHex } from "viem";
+import { getNetworkAddresses } from "./networks";
 
 export interface ProtocolAddresses {
   hookAddress: Address | "";
@@ -13,19 +14,23 @@ export interface ProtocolAddresses {
   tickSpacing: number;
 }
 
-const STORAGE_KEY = "curatorbond.local.addresses.v1";
+const STORAGE_KEY = "curatorbond.addresses.v1";
 
 export function loadInitialAddresses(): ProtocolAddresses {
+  // First, try to get from network-specific env vars
+  const chainId = parseInt(import.meta.env.VITE_CHAIN_ID || "31337");
+  const networkAddresses = getNetworkAddresses(chainId);
+
   const fromEnv: ProtocolAddresses = {
-    hookAddress: (import.meta.env.VITE_HOOK_ADDRESS as Address | undefined) || "",
-    vaultAddress: (import.meta.env.VITE_VAULT_ADDRESS as Address | undefined) || "",
-    oracleAddress: (import.meta.env.VITE_ORACLE_ADDRESS as Address | undefined) || "",
-    bondTokenAddress: (import.meta.env.VITE_BOND_TOKEN_ADDRESS as Address | undefined) || "",
-    token0Address: (import.meta.env.VITE_TOKEN0_ADDRESS as Address | undefined) || "",
-    token1Address: (import.meta.env.VITE_TOKEN1_ADDRESS as Address | undefined) || "",
-    poolId: (import.meta.env.VITE_POOL_ID as Hex | undefined) || "",
-    poolFee: Number(import.meta.env.VITE_POOL_FEE || 3000),
-    tickSpacing: Number(import.meta.env.VITE_TICK_SPACING || 60),
+    hookAddress: networkAddresses.hookAddress,
+    vaultAddress: networkAddresses.vaultAddress,
+    oracleAddress: networkAddresses.oracleAddress,
+    bondTokenAddress: networkAddresses.bondTokenAddress,
+    token0Address: networkAddresses.token0Address,
+    token1Address: networkAddresses.token1Address,
+    poolId: networkAddresses.poolId as Hex,
+    poolFee: networkAddresses.poolFee,
+    tickSpacing: networkAddresses.tickSpacing,
   };
 
   try {

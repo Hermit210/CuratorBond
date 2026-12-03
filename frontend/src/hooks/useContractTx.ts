@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import type { Hex } from "viem";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
-import { SUPPORTED_CHAIN } from "../config/wagmi";
+import { getNetworkConfig } from "../config/networks";
 import { decodeProtocolError } from "../utils/errors";
 
 export type TxPhase = "idle" | "simulating" | "awaiting_signature" | "pending" | "success" | "error";
@@ -27,10 +27,14 @@ export function useContractTx(onConfirmed?: () => Promise<void> | void) {
         setTx({ phase: "error", label, error: "Connect a wallet before submitting transactions." });
         return undefined;
       }
-      if (chainId !== SUPPORTED_CHAIN.id) {
-        setTx({ phase: "error", label, error: `Switch network to ${SUPPORTED_CHAIN.name} (chain ${SUPPORTED_CHAIN.id}).` });
+      
+      // Verify chain is supported
+      const supportedChain = getNetworkConfig(chainId);
+      if (!supportedChain || (chainId !== 31337 && chainId !== 11155111)) {
+        setTx({ phase: "error", label, error: `Switch network to Anvil (31337) or Sepolia (11155111). Current: ${chainId}` });
         return undefined;
       }
+      
       if (!publicClient) {
         setTx({ phase: "error", label, error: "RPC public client is unavailable." });
         return undefined;
