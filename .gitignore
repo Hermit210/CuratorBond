@@ -31,3 +31,5 @@ lcov.info
 .DS_Store
 Thumbs.db
 Desktop.ini
+# Frontend build output (built by Vercel / npm run build)
+frontend/dist/

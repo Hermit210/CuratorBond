@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import { useAccount, useChainId } from "wagmi";
+import { useActiveNetwork } from "../hooks/useNetworkAddresses";
 
 interface NetworkGuardProps {
   children: React.ReactNode;
@@ -10,10 +10,7 @@ interface NetworkGuardProps {
  * Prevents protocol interactions on unsupported networks.
  */
 export function NetworkGuard({ children }: NetworkGuardProps) {
-  const { isConnected } = useAccount();
-  const chainId = useChainId();
-
-  const isSupported = chainId === 31337 || chainId === 11155111;
+  const { isConnected, chainId, supported: isSupported } = useActiveNetwork();
 
   if (isConnected && !isSupported) {
     return (
@@ -95,3 +92,4 @@ export function NetworkGuard({ children }: NetworkGuardProps) {
 
   return <>{children}</>;
 }
+

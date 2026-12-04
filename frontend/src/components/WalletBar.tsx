@@ -1,46 +1,46 @@
-import { AlertTriangle, ChevronDown, LogOut, Wallet, X } from "lucide-react";
+import { AlertTriangle, LogOut, Wallet, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAccount, useConnect, useDisconnect, useSwitchChain } from "wagmi";
-import { SUPPORTED_CHAINS } from "../config/wagmi";
-import { useEip6963Wallets } from "../hooks/useEip6963Wallets";
 import { getNetworkConfig } from "../config/networks";
+import { DEFAULT_CHAIN_ID } from "../config/wagmi";
+import { isSupportedChain } from "../hooks/useNetworkAddresses";
 import { shortAddr } from "../utils/format";
 import "./WalletBar.css";
 
+function describeConnectError(error: Error | null): string | undefined {
+  if (!error) return undefined;
+  const msg = error.message ?? "";
+  if (/user rejected|rejected the request|denied/i.test(msg) || (error as { code?: number }).code === 4001) {
+    return "Connection request was rejected in the wallet.";
+  }
+  return msg.split("\n")[0] || "Wallet connection failed.";
+}
+
 export function WalletBar() {
-  const { address, isConnected, chainId } = useAccount();
-  const { connect, connectors, isPending } = useConnect();
+  const { address, isConnected, chainId, connector: activeConnector } = useAccount();
+  const { connect, connectors, isPending, error: connectError, reset: resetConnect, variables } = useConnect();
   const { disconnect } = useDisconnect();
-  const { switchChain, isPending: isSwitching } = useSwitchChain();
-  const { wallets: eip6963Wallets, isLoading: isDiscovering } = useEip6963Wallets();
+  const { switchChain, isPending: isSwitching, error: switchError } = useSwitchChain();
   const [showWalletModal, setShowWalletModal] = useState(false);
 
-  const isSupported = chainId === 31337 || chainId === 11155111;
+  const isSupported = isSupportedChain(chainId);
   const networkConfig = getNetworkConfig(chainId);
+  const defaultNetwork = getNetworkConfig(DEFAULT_CHAIN_ID);
 
-  // Map EIP-6963 discovered wallets to available connectors
-  const injectedConnector = connectors.find((c) => c.id === "injected");
+  // Wallets announced via EIP-6963 each have their own connector (id = wallet rdns).
+  const announcedWallets = connectors.filter((c) => c.type === "injected" && c.id !== "injected");
+  const genericInjected = connectors.find((c) => c.id === "injected");
   const walletConnectConnector = connectors.find((c) => c.id === "walletConnect");
+  const hasLegacyProvider = typeof window !== "undefined" && Boolean((window as { ethereum?: unknown }).ethereum);
 
-  const handleWalletSelect = (walletUuid: string) => {
-    // If it's a WalletConnect wallet, use walletConnect connector
-    if (walletUuid === "walletConnect" && walletConnectConnector) {
-      connect({ connector: walletConnectConnector });
-    } else {
-      // Otherwise use injected connector
-      if (injectedConnector) {
-        connect({ connector: injectedConnector });
-      }
-    }
-    setShowWalletModal(false);
-  };
-
-  // Close modal when connection succeeds
   useEffect(() => {
-    if (isConnected) {
-      setShowWalletModal(false);
-    }
+    if (isConnected) setShowWalletModal(false);
   }, [isConnected]);
+
+  const openModal = () => {
+    resetConnect();
+    setShowWalletModal(true);
+  };
 
   return (
     <>
@@ -51,38 +51,35 @@ export function WalletBar() {
               <button
                 type="button"
                 className="btn btn-danger"
-                onClick={() => switchChain({ chainId: SUPPORTED_CHAINS[0].id })}
+                onClick={() => switchChain({ chainId: DEFAULT_CHAIN_ID })}
                 disabled={isSwitching}
               >
                 <AlertTriangle size={14} />
-                {isSwitching ? "Switching…" : `Switch to Supported Network`}
+                {isSwitching ? "Switching…" : `Switch to ${defaultNetwork?.name ?? "supported network"}`}
               </button>
             ) : (
-              <span className="badge badge-success">
+              <span className={`badge ${chainId === 31337 ? "badge-warning" : "badge-success"}`}>
+                {chainId === 31337 ? "LOCAL " : "TESTNET "}
                 {networkConfig?.name} ({chainId})
               </span>
             )}
+            {activeConnector?.name && <span className="badge badge-neutral">{activeConnector.name}</span>}
             <span className="badge badge-neutral tabular">{shortAddr(address)}</span>
             <button type="button" className="btn btn-secondary" onClick={() => disconnect()}>
               <LogOut size={14} />
               Disconnect
             </button>
+            {switchError && <span className="muted">Network switch failed: {switchError.message.split("\n")[0]}</span>}
           </>
         ) : (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={isPending || isDiscovering}
-            onClick={() => setShowWalletModal(true)}
-          >
+          <button type="button" className="btn btn-primary" disabled={isPending} onClick={openModal}>
             <Wallet size={14} />
-            {isPending ? "Connecting…" : isDiscovering ? "Discovering wallets…" : "Connect Wallet"}
+            {isPending ? "Connecting…" : "Connect Wallet"}
           </button>
         )}
       </div>
 
-      {/* Wallet Selection Modal */}
-      {showWalletModal && (
+      {showWalletModal && !isConnected && (
         <div className="modal-overlay" onClick={() => setShowWalletModal(false)}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
@@ -91,90 +88,78 @@ export function WalletBar() {
                 type="button"
                 className="modal-close"
                 onClick={() => setShowWalletModal(false)}
-                aria-label="Close modal"
+                aria-label="Close"
               >
                 <X size={18} />
               </button>
             </div>
 
             <div className="wallet-list">
-              {/* Show discovered EIP-6963 wallets */}
-              {eip6963Wallets.length > 0 ? (
-                eip6963Wallets.map((wallet) => (
-                  <button
-                    key={wallet.info.uuid}
-                    type="button"
-                    className="wallet-item"
-                    onClick={() => handleWalletSelect(wallet.info.uuid)}
-                    disabled={isPending}
-                  >
-                    <img
-                      src={wallet.info.icon}
-                      alt={wallet.info.name}
-                      className="wallet-icon"
-                      onError={(e) => {
-                        // Fallback icon if image fails to load
-                        e.currentTarget.style.display = "none";
-                      }}
-                    />
-                    <div className="wallet-info">
-                      <div className="wallet-name">{wallet.info.name}</div>
-                      <div className="wallet-rdns">{wallet.info.rdns}</div>
-                    </div>
-                    <ChevronDown size={16} className="wallet-arrow" />
-                  </button>
-                ))
-              ) : !isDiscovering ? (
+              {announcedWallets.map((c) => (
+                <button
+                  key={c.uid}
+                  type="button"
+                  className="wallet-item"
+                  disabled={isPending}
+                  onClick={() => connect({ connector: c })}
+                >
+                  {c.icon ? <img src={c.icon} alt="" className="wallet-icon" /> : <div className="wallet-icon" />}
+                  <div className="wallet-info">
+                    <div className="wallet-name">{c.name}</div>
+                    <div className="wallet-rdns">{c.id}</div>
+                  </div>
+                  {isPending && variables?.connector === c && <span className="muted">Check wallet…</span>}
+                </button>
+              ))}
+
+              {announcedWallets.length === 0 && genericInjected && hasLegacyProvider && (
+                <button
+                  type="button"
+                  className="wallet-item"
+                  disabled={isPending}
+                  onClick={() => connect({ connector: genericInjected })}
+                >
+                  <div className="wallet-icon" />
+                  <div className="wallet-info">
+                    <div className="wallet-name">Browser wallet</div>
+                    <div className="wallet-rdns">window.ethereum (no EIP-6963 name available)</div>
+                  </div>
+                </button>
+              )}
+
+              {announcedWallets.length === 0 && !hasLegacyProvider && (
                 <div className="wallet-empty">
                   <Wallet size={32} />
-                  <p>No wallets detected. Install MetaMask or another Web3 wallet.</p>
-                </div>
-              ) : (
-                <div className="wallet-loading">
-                  <div className="spinner" />
-                  <p>Discovering wallets…</p>
+                  <p>No browser wallet detected. Install an EVM wallet extension such as MetaMask or Rabby, then reload.</p>
                 </div>
               )}
 
-              {/* Show WalletConnect option if configured */}
               {walletConnectConnector && (
                 <>
                   <div className="wallet-divider" />
                   <button
                     type="button"
                     className="wallet-item"
-                    onClick={() => handleWalletSelect("walletConnect")}
                     disabled={isPending}
+                    onClick={() => connect({ connector: walletConnectConnector })}
                   >
-                    <div
-                      className="wallet-icon"
-                      style={{
-                        background: "#3b99fc",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: "white",
-                        fontWeight: "bold",
-                        fontSize: "12px",
-                      }}
-                    >
-                      WC
-                    </div>
+                    <div className="wallet-icon" />
                     <div className="wallet-info">
                       <div className="wallet-name">WalletConnect</div>
-                      <div className="wallet-rdns">Mobile & Desktop Wallets</div>
+                      <div className="wallet-rdns">Scan a QR code with a mobile wallet</div>
                     </div>
-                    <ChevronDown size={16} className="wallet-arrow" />
                   </button>
                 </>
               )}
             </div>
 
-            <div className="modal-footer">
-              <p className="modal-hint">
-                Don't see your wallet? Make sure it's installed and enabled in your browser.
-              </p>
-            </div>
+            {connectError && (
+              <div className="modal-footer">
+                <p className="modal-hint" style={{ color: "#b91c1c" }}>
+                  {describeConnectError(connectError)}
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}

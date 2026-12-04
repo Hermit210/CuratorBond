@@ -42,7 +42,7 @@ export const NETWORKS: Record<number, NetworkConfig> = {
   11155111: {
     chainId: 11155111,
     name: "Sepolia",
-    rpcUrl: import.meta.env.VITE_SEPOLIA_RPC_URL || "https://sepolia.infura.io/v3/YOUR_INFURA_KEY",
+    rpcUrl: import.meta.env.VITE_SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com",
     blockExplorer: "https://sepolia.etherscan.io",
     blockExplorerName: "Etherscan",
     nativeCurrency: {
@@ -58,20 +58,20 @@ export const NETWORK_ADDRESSES: Record<number, NetworkAddresses> = {
   31337: {
     // Anvil - from local deployment
     hookAddress:
-      (import.meta.env.VITE_HOOK_ADDRESS as Address | undefined) || "0xA79529CA425E3c075b7460BF5b90beC83c640A00",
+      (import.meta.env.VITE_HOOK_ADDRESS as Address | undefined) || "0x92704b3cba25cbb096550ef0b7303dde6e740a00",
     vaultAddress:
-      (import.meta.env.VITE_VAULT_ADDRESS as Address | undefined) || "0xc6e7DF5E7b4f2A278906862b61205850344D4e7d",
+      (import.meta.env.VITE_VAULT_ADDRESS as Address | undefined) || "0x3aa5ebb10dc797cac828524e59a333d0a371443c",
     oracleAddress:
-      (import.meta.env.VITE_ORACLE_ADDRESS as Address | undefined) || "0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE",
+      (import.meta.env.VITE_ORACLE_ADDRESS as Address | undefined) || "0x959922be3caee4b8cd9a407cc3ac1c251c2007b1",
     bondTokenAddress:
-      (import.meta.env.VITE_BOND_TOKEN_ADDRESS as Address | undefined) || "0x8A791620dd6260079BF849Dc5567aDC3F2FdC318",
+      (import.meta.env.VITE_BOND_TOKEN_ADDRESS as Address | undefined) || "0x2279b7a0a67db372996a5fab50d91eaa73d2ebe6",
     token0Address:
-      (import.meta.env.VITE_TOKEN0_ADDRESS as Address | undefined) || "0x0165878A594ca255338adfa4d48449f69242Eb8F",
+      (import.meta.env.VITE_TOKEN0_ADDRESS as Address | undefined) || "0x5FC8d32690cc91D4c39d9d3abcBD16989F875707",
     token1Address:
-      (import.meta.env.VITE_TOKEN1_ADDRESS as Address | undefined) || "0x5FC8d32690cc91D4c39d9d3abcBD16989F875707",
+      (import.meta.env.VITE_TOKEN1_ADDRESS as Address | undefined) || "0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9",
     poolId:
       (import.meta.env.VITE_POOL_ID as `0x${string}` | undefined) ||
-      "0xcf7f346c3e0b09131fb1050d1d6117968da36961be1ac8544ed2b28fd015e7a3",
+      "0x55623e5164165d3826defff1461f3bc85363a0412a749e70dba7337ba1a92c4b",
     poolFee: 3000,
     tickSpacing: 60,
   },
@@ -128,3 +128,4 @@ export function getBlockExplorerUrl(chainId: number, type: "address" | "tx" | "b
 
   return "";
 }
+

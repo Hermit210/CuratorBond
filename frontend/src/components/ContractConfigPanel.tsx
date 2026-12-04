@@ -3,11 +3,14 @@ import { useState } from "react";
 import type { ProtocolAddresses } from "../config/contracts";
 
 interface ContractConfigPanelProps {
+  chainId: number;
   addresses: ProtocolAddresses;
+  overridden: boolean;
   onSave: (next: ProtocolAddresses) => void;
+  onReset: () => void;
 }
 
-export function ContractConfigPanel({ addresses, onSave }: ContractConfigPanelProps) {
+export function ContractConfigPanel({ chainId, addresses, overridden, onSave, onReset }: ContractConfigPanelProps) {
   const [draft, setDraft] = useState<ProtocolAddresses>(addresses);
   const [open, setOpen] = useState(!addresses.hookAddress || !addresses.vaultAddress);
 
@@ -18,12 +21,17 @@ export function ContractConfigPanel({ addresses, onSave }: ContractConfigPanelPr
       <div className="card-header">
         <h2 className="card-title">
           <Settings2 size={17} />
-          Local Anvil Deployment Configuration
+          {chainId === 11155111 ? "Sepolia" : "Local Anvil"} Contract Addresses
         </h2>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span className={`badge ${missingCore ? "badge-warning" : "badge-success"}`}>
             {missingCore ? "Addresses Not Configured" : "Addresses Configured"}
           </span>
+          {overridden && (
+            <button type="button" className="btn btn-secondary" onClick={onReset}>
+              Reset to build defaults
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={() => setOpen((v) => !v)}>
             {open ? "Hide" : "Edit Addresses"}
           </button>
@@ -33,9 +41,7 @@ export function ContractConfigPanel({ addresses, onSave }: ContractConfigPanelPr
       {missingCore && (
         <div className="banner banner-warning" style={{ marginBottom: open ? 14 : 0 }}>
           <span>
-            No deployed contract addresses are configured yet. Deploy to local Anvil using{" "}
-            <code>script/DeployLocalDemo.s.sol</code> and paste the output addresses below (or set{" "}
-            <code>frontend/.env</code>).
+            No contract addresses are configured for chain {chainId}. Set the matching <code>VITE_*</code> variables at build time, or paste addresses below (stored only in this browser, only for this chain).
           </span>
         </div>
       )}
@@ -114,3 +120,6 @@ export function ContractConfigPanel({ addresses, onSave }: ContractConfigPanelPr
     </div>
   );
 }
+
+
+

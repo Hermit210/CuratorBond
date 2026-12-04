@@ -30,7 +30,7 @@ export function OverviewPanel({ state }: OverviewPanelProps) {
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {state.hasError && (
         <div className="banner banner-danger">
-          <span>RPC read error while fetching contract state. Check local Anvil RPC connection.</span>
+          <span>RPC read error while fetching contract state. Check the RPC endpoint for the active network and that contracts exist at the configured addresses.</span>
         </div>
       )}
 
@@ -236,3 +236,4 @@ export function OverviewPanel({ state }: OverviewPanelProps) {
     </div>
   );
 }
+

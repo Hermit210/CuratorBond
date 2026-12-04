@@ -61,8 +61,12 @@ export function useContractTx(onConfirmed?: () => Promise<void> | void) {
           return undefined;
         }
 
-        if (onConfirmed) await onConfirmed();
         setTx({ phase: "success", label, hash });
+        try {
+          if (onConfirmed) await onConfirmed();
+        } catch {
+          // Receipt is confirmed; a failed state refresh must not mask that. User can press Refresh.
+        }
         return receipt;
       } catch (err) {
         setTx({ phase: "error", label, error: decodeProtocolError(err) });
@@ -74,3 +78,4 @@ export function useContractTx(onConfirmed?: () => Promise<void> | void) {
 
   return { tx, execute, resetTx };
 }
+

@@ -2,42 +2,44 @@ import { createConfig, http } from "wagmi";
 import { anvil, sepolia } from "wagmi/chains";
 import { injected, walletConnect } from "wagmi/connectors";
 
-export const SUPPORTED_CHAINS = [anvil, sepolia] as const;
+export const PUBLIC_SEPOLIA_RPC = "https://ethereum-sepolia-rpc.publicnode.com";
 
-// Get RPC URL based on chain - use separate env vars for each network
+/** Chain shown/read when no wallet is connected. Public builds set VITE_DEFAULT_CHAIN_ID=11155111. */
+export const DEFAULT_CHAIN_ID: 31337 | 11155111 =
+  Number(import.meta.env.VITE_DEFAULT_CHAIN_ID) === 11155111 ? 11155111 : 31337;
+
+// The first chain in the list is wagmi's default (used while disconnected).
+export const SUPPORTED_CHAINS =
+  DEFAULT_CHAIN_ID === 11155111 ? ([sepolia, anvil] as const) : ([anvil, sepolia] as const);
+
 function getRpcUrl(chainId: number): string {
-  if (chainId === 31337) {
-    return import.meta.env.VITE_ANVIL_RPC_URL || "http://127.0.0.1:8545";
-  }
   if (chainId === 11155111) {
-    return import.meta.env.VITE_SEPOLIA_RPC_URL || "https://sepolia.infura.io/v3/YOUR_INFURA_KEY";
+    return import.meta.env.VITE_SEPOLIA_RPC_URL || PUBLIC_SEPOLIA_RPC;
   }
-  return "http://127.0.0.1:8545";
+  return import.meta.env.VITE_ANVIL_RPC_URL || "http://127.0.0.1:8545";
 }
 
-// Build connectors list - EIP-6963 discovery first, then WalletConnect if configured
+/**
+ * Connectors:
+ * - Every EIP-6963 wallet the browser announces gets its own connector automatically
+ *   (wagmi `multiInjectedProviderDiscovery`, on by default). Connecting THAT connector
+ *   connects THAT wallet's provider.
+ * - `injected()` is the generic window.ethereum fallback for wallets without EIP-6963.
+ * - WalletConnect is only added when a real project id is configured.
+ */
 function getConnectors() {
-  const connectors: ReturnType<typeof injected | typeof walletConnect>[] = [];
-  
-  // Always include injected (EIP-6963 + legacy window.ethereum)
-  connectors.push(injected());
-  
-  // Add WalletConnect if project ID is configured
+  const list = [injected()];
   const projectId = import.meta.env.VITE_WALLETCONNECT_PROJECT_ID;
-  if (projectId && projectId !== "YOUR_PROJECT_ID" && projectId.length > 0) {
-    connectors.push(
-      walletConnect({
-        projectId,
-      })
-    );
+  if (projectId && projectId !== "YOUR_PROJECT_ID") {
+    list.push(walletConnect({ projectId }) as unknown as ReturnType<typeof injected>);
   }
-  
-  return connectors;
+  return list;
 }
 
 export const wagmiConfig = createConfig({
-  chains: [...SUPPORTED_CHAINS],
+  chains: SUPPORTED_CHAINS,
   connectors: getConnectors(),
+  multiInjectedProviderDiscovery: true,
   transports: {
     [anvil.id]: http(getRpcUrl(31337)),
     [sepolia.id]: http(getRpcUrl(11155111)),
