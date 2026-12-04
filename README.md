@@ -98,15 +98,15 @@ Frontend runs on `http://localhost:5173/`
 
 | Contract | Address |
 |----------|---------|
-| **Hook** | 0xA79529CA425E3c075b7460BF5b90beC83c640A00 |
-| **Vault** | 0xc6e7DF5E7b4f2A278906862b61205850344D4e7d |
-| **Bond Token (CBOND)** | 0x8A791620dd6260079BF849Dc5567aDC3F2FdC318 |
-| **Token0 (TK0)** | 0x0165878A594ca255338adfa4d48449f69242Eb8F |
-| **Token1 (TK1)** | 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707 |
-| **Settlement Oracle** | 0x9A9f2CCfdE556A7E9Ff0848998Aa4a0CFD8863AE |
+| **Hook** | 0x92704b3cba25cbb096550ef0b7303dde6e740a00 |
+| **Vault** | 0x3aa5ebb10dc797cac828524e59a333d0a371443c |
+| **Bond Token (CBOND)** | 0x2279b7a0a67db372996a5fab50d91eaa73d2ebe6 |
+| **Token0 (TK1)** | 0x5FC8d32690cc91D4c39d9d3abcBD16989F875707 |
+| **Token1 (TK0)** | 0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9 |
+| **Settlement Oracle** | 0x959922be3caee4b8cd9a407cc3ac1c251c2007b1 |
 | **Pool Manager** | 0x0D9BAf34817Fccd3b3068768E5d20542B66424A5 |
 
-**PoolId**: 0xcf7f346c3e0b09131fb1050d1d6117968da36961be1ac8544ed2b28fd015e7a3
+**PoolId**: 0x55623e5164165d3826defff1461f3bc85363a0412a749e70dba7337ba1a92c4b
 
 ## Key Features Implemented
 
@@ -123,9 +123,9 @@ Frontend runs on `http://localhost:5173/`
 
 ### Hook Deployment (CREATE2 Mining)
 
-- Mined address: `0xA79529CA425E3c075b7460BF5b90beC83c640A00`
+- Mined address: `0x92704b3cba25cbb096550ef0b7303dde6e740a00`
 - Permission bits encoded: `0x0a00` (beforeAddLiquidity=true, beforeRemoveLiquidity=true)
-- Bytecode: 10,009 bytes (real, fully functional implementation)
+
 
 ### Stage-Based Deployment
 
@@ -263,7 +263,7 @@ MIT
 forge test --no-match-path "script/*"  # 130/130 passing
 ```
 
-### Deployed Addresses (Sepolia Testnet)
+### Uniswap v4 Sepolia Infrastructure (Not CuratorBond Deployment)
 
 | Contract | Address |
 |----------|---------|
@@ -272,16 +272,16 @@ forge test --no-match-path "script/*"  # 130/130 passing
 | **PositionManager** | 0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4 |
 | **V4SwapRouter** | 0xf13D190e9117920c703d79B5F33732e10049b115 |
 
-**Sepolia deployment:** Optional; full functionality verified on Anvil. Contact deployer for Sepolia addresses after deployment.
+**CuratorBond is not deployed to Sepolia. The addresses above are Uniswap v4 ecosystem infrastructure addresses, not CuratorBond contract deployments. CuratorBond functionality has been verified on local Anvil.**
 
 ### Hook Verification
 
-- **Hook Address (Anvil)**: `0xA79529CA425E3c075b7460BF5b90beC83c640A00`
+- **Hook Address (Anvil)**: `0x92704b3cba25cbb096550ef0b7303dde6e740a00`
 - **Hook Permissions**: `0x0a00`
   - Bit 11: beforeAddLiquidity ✅
   - Bit 9: beforeRemoveLiquidity ✅
 - **Deployment Method**: CREATE2 mining (deterministic address)
-- **Bytecode Size**: 10,009 bytes (real, fully functional)
+
 
 ## Partner Integrations
 

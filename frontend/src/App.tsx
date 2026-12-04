@@ -8,10 +8,10 @@ import { CuratorPanel } from "./components/CuratorPanel";
 import { OverviewPanel } from "./components/OverviewPanel";
 import { TxStatusBanner } from "./components/TxStatusBanner";
 import { VaultEpochPanel } from "./components/VaultEpochPanel";
-import { saveAddresses, type ProtocolAddresses } from "./config/contracts";
 import { useContractTx } from "./hooks/useContractTx";
 import { useProtocolState } from "./hooks/useProtocolState";
-import { useNetworkAddresses } from "./hooks/useNetworkAddresses";
+import { NetworkBanner } from "./components/NetworkBanner";
+import { useActiveNetwork } from "./hooks/useNetworkAddresses";
 
 type TabId = "overview" | "curator" | "vault";
 type Page = "home" | "dashboard";
@@ -20,28 +20,12 @@ function AppContent() {
   const [page, setPage] = useState<Page>("home");
   const [tab, setTab] = useState<TabId>("overview");
   
-  // Get addresses from currently connected chain at runtime
-  const networkAddresses = useNetworkAddresses();
-  // Allow manual override via local storage
-  const [addresses, setAddresses] = useState<ProtocolAddresses>(() => {
-    const stored = localStorage.getItem("curatorbond.addresses.v1");
-    if (stored) {
-      try {
-        return JSON.parse(stored) as ProtocolAddresses;
-      } catch {
-        return networkAddresses;
-      }
-    }
-    return networkAddresses;
-  });
+  // Addresses are scoped to the active chain; Anvil values can never appear on Sepolia.
+  const network = useActiveNetwork();
+  const addresses = network.addresses;
 
   const state = useProtocolState(addresses);
   const txRunner = useContractTx(state.refetchAll);
-
-  const handleSaveAddresses = (next: ProtocolAddresses) => {
-    setAddresses(next);
-    saveAddresses(next);
-  };
 
   const handleNavigate = (newPage: Page) => {
     setPage(newPage);
@@ -53,6 +37,7 @@ function AppContent() {
   return (
     <div className="app-shell">
       <NavBar onNavigate={handleNavigate} currentPage={page} />
+      <NetworkBanner chainId={network.chainId} addresses={addresses} isConnected={network.isConnected} />
 
       {page === "home" ? (
         <main className="main-content">
@@ -68,7 +53,16 @@ function AppContent() {
           </header>
 
           <main className="main-content">
-            <ContractConfigPanel addresses={addresses} onSave={handleSaveAddresses} />
+            {network.supported && network.chainId !== undefined && (
+              <ContractConfigPanel
+                key={`${network.chainId}-${network.overridden}`}
+                chainId={network.chainId}
+                addresses={addresses}
+                overridden={network.overridden}
+                onSave={network.save}
+                onReset={network.reset}
+              />
+            )}
 
             <TxStatusBanner tx={txRunner.tx} onDismiss={txRunner.resetTx} />
 
@@ -155,3 +149,6 @@ export function App() {
 }
 
 export default App;
+
+
+

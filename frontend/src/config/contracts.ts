@@ -14,38 +14,78 @@ export interface ProtocolAddresses {
   tickSpacing: number;
 }
 
-const STORAGE_KEY = "curatorbond.addresses.v1";
+/**
+ * Manual address overrides are stored PER CHAIN. The legacy un-namespaced key
+ * (v1) could leak Anvil addresses into Sepolia, so it is never read and is
+ * removed on first load.
+ */
+const LEGACY_STORAGE_KEY = "curatorbond.addresses.v1";
+const storageKey = (chainId: number) => `curatorbond.addresses.v2.${chainId}`;
 
-export function loadInitialAddresses(): ProtocolAddresses {
-  // First, try to get from network-specific env vars
-  const chainId = parseInt(import.meta.env.VITE_CHAIN_ID || "31337");
-  const networkAddresses = getNetworkAddresses(chainId);
+const OVERRIDABLE_KEYS = [
+  "hookAddress",
+  "vaultAddress",
+  "oracleAddress",
+  "bondTokenAddress",
+  "token0Address",
+  "token1Address",
+  "poolId",
+] as const;
 
-  const fromEnv: ProtocolAddresses = {
-    hookAddress: networkAddresses.hookAddress,
-    vaultAddress: networkAddresses.vaultAddress,
-    oracleAddress: networkAddresses.oracleAddress,
-    bondTokenAddress: networkAddresses.bondTokenAddress,
-    token0Address: networkAddresses.token0Address,
-    token1Address: networkAddresses.token1Address,
-    poolId: networkAddresses.poolId as Hex,
-    poolFee: networkAddresses.poolFee,
-    tickSpacing: networkAddresses.tickSpacing,
-  };
-
+function removeLegacyKey(): void {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return fromEnv;
-    const saved = JSON.parse(raw) as Partial<ProtocolAddresses>;
-    return { ...fromEnv, ...saved };
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
-    return fromEnv;
+    // ignore storage errors
   }
 }
 
-export function saveAddresses(next: ProtocolAddresses): void {
+export function loadOverrides(chainId: number): Partial<ProtocolAddresses> {
+  removeLegacyKey();
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const raw = localStorage.getItem(storageKey(chainId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Partial<ProtocolAddresses> = {};
+    for (const key of OVERRIDABLE_KEYS) {
+      const value = parsed[key];
+      if (typeof value !== "string") continue;
+      if (key === "poolId") {
+        if (value === "" || asValidBytes32(value)) out.poolId = value as Hex | "";
+      } else if (value === "" || isAddress(value)) {
+        (out as Record<string, unknown>)[key] = value;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Addresses for exactly one chain: that chain's env/default config plus that chain's own overrides. */
+export function loadAddressesForChain(chainId: number): ProtocolAddresses {
+  return { ...getNetworkAddresses(chainId), ...loadOverrides(chainId) } as ProtocolAddresses;
+}
+
+export function hasOverrides(chainId: number): boolean {
+  try {
+    return localStorage.getItem(storageKey(chainId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function saveAddressesForChain(chainId: number, next: ProtocolAddresses): void {
+  try {
+    localStorage.setItem(storageKey(chainId), JSON.stringify(next));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearOverrides(chainId: number): void {
+  try {
+    localStorage.removeItem(storageKey(chainId));
   } catch {
     // ignore storage errors
   }
